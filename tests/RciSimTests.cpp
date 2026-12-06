@@ -166,9 +166,11 @@ int main() {
     }
     // --- sai Command ID / sai checksum / timeout / rác trước reply ---
     {
+        // [2026-12-06 R56] khung trả lời của LỆNH KHÁC: bỏ qua (coi là trả lời muộn), chờ tiếp tới hết giờ -> false
         logs.clear(); stopPrintMode = 1;
-        CHECK(!c.StopPrint());
-        CHECK(Has(logs, L"Command ID"));
+        CHECK(!c.SendAndWaitAck(0x12, {}, 400));
+        CHECK(Has(logs, L"0x13"));
+        CHECK(c.IsConnected());
 
         logs.clear(); stopPrintMode = 2;
         CHECK(!c.StopPrint());

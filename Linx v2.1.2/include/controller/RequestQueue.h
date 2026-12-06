@@ -75,6 +75,16 @@ public:
         queue_.clear();
     }
 
+	// [2026-12-06 R56] true nếu đầu hàng đợi là lệnh khẩn (Dừng in / Dừng jet / Ngắt kết nối) hoặc worker đang bị dừng.
+	// Dùng để huỷ giữa chừng một chuỗi lệnh dài (vd chuỗi bắt đầu in) khi người dùng bấm DỪNG.
+    bool UrgentPending() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (interrupted_) return true;
+        if (queue_.empty()) return false;
+        const RequestType t = queue_.front().type;
+        return t == RequestType::RequestStopPrint || t == RequestType::RequestStopJet || t == RequestType::RequestDisconnect;
+    }
+
 	// Kiểm tra queue có rỗng không
     bool Empty() const {
         std::lock_guard<std::mutex> lock(mutex_);

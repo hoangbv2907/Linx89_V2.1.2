@@ -114,7 +114,7 @@ public:
 
     // Print control
     bool StartPrint();
-    bool StopPrint();
+    bool StopPrint(int timeoutMs = 3000);   // [R56] timeout chỉnh được (gửi lại nhanh khi máy không trả lời)
 
     // Message/job operations (tuỳ manual)
     bool LoadMessage(const std::string& name, uint16_t printCount = 1);
@@ -191,6 +191,9 @@ private:
 
     // Callback log ra ngoài
     MessageCallback callback_;
+
+    // [2026-12-04 R55] Gửi/nhận thực sự; SendFrame() bọc hàm này để ghi Debug (RciTrace).
+    bool SendFrameImpl(const std::vector<uint8_t>& frame, std::vector<uint8_t>& reply, int timeoutMs);
 
     // Log nội bộ qua callback_ (type/level: info/warn/error)
     void Log(const std::wstring& msg, int type = 0);

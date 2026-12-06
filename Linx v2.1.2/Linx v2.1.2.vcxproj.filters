@@ -8,6 +8,7 @@
     <Filter Include="Tests" />
     <Filter Include="Tools" />
     <Filter Include="Header Files\auth" />
+    <Filter Include="Header Files\debug" />
     <Filter Include="Header Files\common" />
     <Filter Include="Header Files\controller" />
     <Filter Include="Header Files\license" />
@@ -18,6 +19,8 @@
     <Filter Include="Header Files\ui" />
     <Filter Include="Header Files\ui\dialogs" />
     <Filter Include="Source Files\auth" />
+    <Filter Include="Source Files\common" />
+    <Filter Include="Source Files\debug" />
     <Filter Include="Source Files\controller" />
     <Filter Include="Source Files\license" />
     <Filter Include="Source Files\rci" />
@@ -43,6 +46,15 @@
     </ClCompile>
     <ClCompile Include="src\ui\dialogs\LogViewerDialog.cpp">
       <Filter>Source Files\ui\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ui\dialogs\RciDebugWindow.cpp">
+      <Filter>Source Files\ui\dialogs</Filter>
+    </ClCompile>
+    <ClCompile Include="src\debug\RciTrace.cpp">
+      <Filter>Source Files\debug</Filter>
+    </ClCompile>
+    <ClCompile Include="src\common\CrashHandler.cpp">
+      <Filter>Source Files\common</Filter>
     </ClCompile>
     <ClCompile Include="src\main.cpp">
       <Filter>Source Files</Filter>
@@ -100,6 +112,9 @@
     <ClInclude Include="include\common\CommonDefs.h">
       <Filter>Header Files\common</Filter>
     </ClInclude>
+    <ClInclude Include="include\common\CrashHandler.h">
+      <Filter>Header Files\common</Filter>
+    </ClInclude>
     <ClInclude Include="include\common\CommonTypes.h">
       <Filter>Header Files\common</Filter>
     </ClInclude>
@@ -126,6 +141,12 @@
     </ClInclude>
     <ClInclude Include="include\ui\dialogs\LogViewerDialog.h">
       <Filter>Header Files\ui\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="include\ui\dialogs\RciDebugWindow.h">
+      <Filter>Header Files\ui\dialogs</Filter>
+    </ClInclude>
+    <ClInclude Include="include\debug\RciTrace.h">
+      <Filter>Header Files\debug</Filter>
     </ClInclude>
     <ClInclude Include="include\rci\MessageBuilder.h">
       <Filter>Header Files\rci</Filter>
@@ -205,6 +226,12 @@
       <Filter>Tests</Filter>
     </None>
     <None Include="..\tests\RciSimTests.cpp">
+      <Filter>Tests</Filter>
+    </None>
+    <None Include="..\tests\REAL_PRINTER_TESTS.xlsx">
+      <Filter>Tests</Filter>
+    </None>
+    <None Include="..\tests\REAL_PRINTER_TESTS.md">
       <Filter>Tests</Filter>
     </None>
     <None Include="..\tests\TEST_CASES.md">

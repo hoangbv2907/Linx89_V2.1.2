@@ -5,6 +5,8 @@
 #include "ui/dialogs/SettingsDialog.h"
 #include "ui/dialogs/PinDialog.h"
 #include "ui/dialogs/LicenseDialog.h"
+#include "ui/dialogs/RciDebugWindow.h"   // [2026-12-04 R55]
+#include "debug/RciTrace.h"
 #include "ui/UILayout.h"
 #include "common/EncodingUtils.h"
 #include "logging/Logger.h"
@@ -277,6 +279,7 @@ void WindowManager::HandleDestroy() {
     destroyHandled_ = true;
     KillTimer(hwnd_, 1);
     KillTimer(hwnd_, 3);
+    RciDebugWindow::Close();                 // [R55]
     SaveWindowPlacement();            // [2026-11-22 R43]
     if (license_) license_->Save();   // [2026-11-22 R42] lưu số giờ đã dùng
     // ✅ DỪNG CONTROLLER TRƯỚC KHI POST QUIT
@@ -285,6 +288,7 @@ void WindowManager::HandleDestroy() {
     }
     // Worker đã dừng nên không còn ai PostMessage nữa -> dọn nốt phần còn trong hàng đợi.
     DrainPendingAppMessages();
+    RciTrace::Instance().SetEnabled(false);   // [R55] ghi dòng "TẮT" + đóng file Debug
     PostQuitMessage(0);
 }
 
@@ -512,9 +516,24 @@ void WindowManager::OnSettingsClicked(int tab) {
     ctx.apply = [this](const AppSettings& s) { ApplySettings(s, /*save=*/true); };
     ctx.roleText = session_.IsSupervisor() ? L"Giám sát viên" : L"Vận hành viên";
     ctx.switchUser = [this]() { return LoginInteractive(hwnd_); };
+    ctx.debugOn = RciTrace::Instance().Enabled();                       // [R55]
+    ctx.setDebug = [this](bool on) { SetDebugEnabled(on); };
     SettingsDialog::Run(hwnd_, ctx, tab);
     lastWarnHours_ = 1 << 30;     // sau khi gia hạn: nhắc lại từ đầu
     UpdateTitle();
+}
+
+// [2026-12-04 R55] Debug RCI: bật -> ghi mọi khung gửi/nhận (polling chỉ khi đổi) + mở cửa sổ hiển thị trực tiếp.
+// Tắt (trong Cài đặt hoặc đóng cửa sổ Debug) -> ngừng ghi, đóng cửa sổ. Không lưu qua lần chạy sau.
+void WindowManager::SetDebugEnabled(bool on) {
+    if (RciTrace::Instance().Enabled() == on) {
+        if (on && !RciDebugWindow::IsOpen()) RciDebugWindow::Show(hwnd_, [this]() { SetDebugEnabled(false); });
+        return;
+    }
+    RciTrace::Instance().SetEnabled(on);
+    if (on) RciDebugWindow::Show(hwnd_, [this]() { SetDebugEnabled(false); });
+    else RciDebugWindow::Close();
+    if (uiManager_) uiManager_->AddMessage(on ? L"🐞 Debug RCI: BẬT ghi dữ liệu gửi/nhận" : L"🐞 Debug RCI: TẮT", 4);
 }
 
 // Áp dụng cài đặt: tên bản tin khi in, tự kết nối lại, thời gian giữ nhật ký, IP mặc định.
@@ -527,6 +546,7 @@ void WindowManager::ApplySettings(const AppSettings& in, bool save) {
         appController_->SetAutoReconnectAllowed(s.autoReconnect);
     }
     Logger::GetInstance().SetRetention(s.logKeepDays);
+    RciTrace::Instance().SetRetention(s.logKeepDays);   // [R55] file rci_trace_*.csv
     if (uiManager_ && !appController_->IsConnected()) uiManager_->SetIPAddress(Utf8ToWide(s.ip));
     if (save) {
         const bool ok = settings_.Save(AppSettings::DefaultPath());
@@ -588,8 +608,7 @@ void WindowManager::OnSetClicked() {
     if (!appController_ || !uiManager_) return; // kiểm tra AppController và UIManager tồn tại
     int count = uiManager_->GetCountValue();    // lấy số lượng in từ UI
     if (count > 0) {
-        appController_->SetCount(count); // gọi SetCount trong AppController
-        appController_->SavePrintDataOnExit();
+        appController_->SetCount(count); // gọi SetCount trong AppController (worker tự lưu sau khi máy nhận - R57)
     }
     else {
         uiManager_->AddMessage(L"❌ Số lượng phải lớn hơn 0", 1);

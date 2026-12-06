@@ -137,6 +137,7 @@
     <ClInclude Include="include\settings\AppSettings.h" />
     <ClInclude Include="include\ui\ColorScheme.h" />
     <ClInclude Include="include\common\CommonDefs.h" />
+    <ClInclude Include="include\common\CrashHandler.h" />
     <ClInclude Include="include\common\CommonTypes.h" />
     <ClInclude Include="include\common\EncodingUtils.h" />
     <ClInclude Include="include\logging\EventLog.h" />
@@ -146,6 +147,8 @@
     <ClInclude Include="include\ui\FontManager.h" />
     <ClInclude Include="include\logging\Logger.h" />
     <ClInclude Include="include\ui\dialogs\LogViewerDialog.h" />
+    <ClInclude Include="include\ui\dialogs\RciDebugWindow.h" />
+    <ClInclude Include="include\debug\RciTrace.h" />
     <ClInclude Include="include\rci\MessageBuilder.h" />
     <ClInclude Include="include\controller\MessageDef.h" />
     <ClInclude Include="include\ui\MessageLogger.h" />
@@ -172,7 +175,10 @@
     <ClCompile Include="src\license\LicenseCore.cpp" />
     <ClCompile Include="src\ui\dialogs\LicenseDialog.cpp" />
     <ClCompile Include="src\ui\dialogs\LogViewerDialog.cpp" />
+    <ClCompile Include="src\ui\dialogs\RciDebugWindow.cpp" />
+    <ClCompile Include="src\debug\RciTrace.cpp" />
     <ClCompile Include="src\main.cpp" />
+    <ClCompile Include="src\common\CrashHandler.cpp" />
     <ClCompile Include="src\ui\MessageLogger.cpp" />
     <ClCompile Include="src\ui\ModernButton.cpp" />
     <ClCompile Include="src\ui\dialogs\PinDialog.cpp" />
@@ -194,6 +200,8 @@
     <None Include="..\tests\RciFrameTests.cpp" />
     <None Include="..\tests\RciSimTests.cpp" />
     <None Include="..\tests\TEST_CASES.md" />
+    <None Include="..\tests\REAL_PRINTER_TESTS.md" />
+    <None Include="..\tests\REAL_PRINTER_TESTS.xlsx" />
     <None Include="..\tests\UiTests.cpp" />
     <None Include="..\tests\build_tests.bat" />
     <None Include="..\tools\LicenseKeygen.cpp" />

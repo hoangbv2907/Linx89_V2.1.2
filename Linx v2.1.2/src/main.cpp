@@ -5,6 +5,7 @@
 #include <commctrl.h>               // thư viện control chuẩn
 #include "ui/WindowManager.h"          // quản lý UI, tạo cửa sổ, xử lý message…
 #include "logging/Logger.h"                 // ghi log
+#include "common/CrashHandler.h"          // [2026-12-06 R56] file dump khi lỗi nặng
 
 // [2026-11-16 R26] Tạo Logger TRƯỚC g_windowManager để nó bị huỷ SAU: ~WindowManager -> ~AppController
 // vẫn ghi log khi chương trình thoát (trước đây Logger đã bị huỷ lúc đó -> dùng đối tượng đã huỷ).
@@ -13,6 +14,7 @@ static WindowManager g_windowManager;  //instance toàn cục để quản lý c
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow) { //điểm bắt đầu chương trình Win32
     // [2026-11-22 R43] Hỗ trợ DPI cao / nhiều màn hình khác tỉ lệ (Windows 10 1703+)
+    crash::Install();   // [2026-12-06 R56] trước mọi thứ khác
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     // Initialize logger
     Logger::GetInstance().Write(L"Linx Controller starting...");

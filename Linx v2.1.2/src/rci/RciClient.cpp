@@ -1,4 +1,5 @@
 ﻿#include "rci/RciClient.h"
+#include "debug/RciTrace.h"   // [2026-12-04 R55]
 #include <thread>
 #include <chrono>
 #include <sstream>
@@ -88,6 +89,22 @@ static bool TryGetCmdIdFromFrame(const std::vector<uint8_t>& frame, uint8_t& out
     }
     outCmd = frame[2];
     return true;
+}
+
+// [2026-12-06 R56] Trích CMDID từ khung trả lời: ESC ACK/NAK P-STATUS C-STATUS CMDID ... (byte 0x1B được gửi thành ESC ESC).
+static bool TryGetCmdIdFromReply(const std::vector<uint8_t>& r, uint8_t& outCmd) {
+    if (r.size() < 2 || r[0] != 0x1B || (r[1] != 0x06 && r[1] != 0x15)) return false;
+    int field = 0;   // 0 = P-STATUS, 1 = C-STATUS, 2 = CMDID
+    for (size_t i = 2; i < r.size(); ++i) {
+        uint8_t b = r[i];
+        if (b == 0x1B) {
+            if (i + 1 >= r.size() || r[i + 1] != 0x1B) return false;   // ESC ETX trước khi đủ 3 byte
+            ++i;
+        }
+        if (field == 2) { outCmd = b; return true; }
+        ++field;
+    }
+    return false;
 }
 
 // Byte -> "1A" (log).
@@ -401,7 +418,17 @@ bool RciClient::IsConnected() const {
  *          - Lưu phần dư vào rxPending_
  *          - timeout qua SO_RCVTIMEO/WSAETIMEDOUT
  */
+// [2026-12-04 R55] Bọc SendFrameImpl: khi bật Debug thì ghi khung gửi/nhận vào RciTrace.
 bool RciClient::SendFrame(const std::vector<uint8_t>& frame, std::vector<uint8_t>& reply, int timeoutMs) {
+    if (!RciTrace::Instance().Enabled()) return SendFrameImpl(frame, reply, timeoutMs);
+    const auto t0 = std::chrono::steady_clock::now();
+    const bool ok = SendFrameImpl(frame, reply, timeoutMs);
+    const int ms = (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    RciTrace::Instance().Record(frame, reply, ok, ms);
+    return ok;
+}
+
+bool RciClient::SendFrameImpl(const std::vector<uint8_t>& frame, std::vector<uint8_t>& reply, int timeoutMs) {
 	SOCKET s = INVALID_SOCKET;  // biến tạm để lưu socket hiện tại
 
     // 1) Snapshot socket + take pending
@@ -410,11 +437,24 @@ bool RciClient::SendFrame(const std::vector<uint8_t>& frame, std::vector<uint8_t
         std::lock_guard<std::mutex> lock(mtx_); //Đảm bảo thread-safe khi truy cập
 		if (!connected_.load(std::memory_order_acquire) || sock_ == INVALID_SOCKET) return false; // kiểm tra trạng thái kết nối và socket hợp lệ, nếu không thì return false ngay
         s = sock_;
-        acc = rxPending_;
+        // [2026-12-06 R56] RCI là hỏi-đáp tuần tự: mọi byte còn sót TRƯỚC khi gửi lệnh mới đều là trả lời muộn
+        // của lệnh trước (đã quá giờ chờ) -> bỏ, không được dùng làm trả lời cho lệnh mới (lệch cặp gửi/nhận).
         rxPending_.clear();
     }
-	acc.reserve(std::max<size_t>(256, acc.size() + 256));   // reserve dung lượng cho buffer tạm để tránh phải realloc nhiều lần khi nhận dữ liệu mới từ recv, tối thiểu là 256 bytes hoặc lớn hơn nếu rxPending_ đã có dữ liệu
+	acc.reserve(256);
 	reply.clear();  // clear buffer reply để chuẩn bị nhận dữ liệu mới từ frame trả về
+    {   // [R56] xả dữ liệu cũ đang nằm trong socket (không chặn)
+        size_t dropped = 0;
+        for (;;) {
+            u_long avail = 0;
+            if (ioctlsocket(s, FIONREAD, &avail) != 0 || avail == 0) break;
+            uint8_t junk[512];
+            const int n = recv(s, (char*)junk, (int)(std::min<u_long>)(avail, sizeof(junk)), 0);
+            if (n <= 0) break;
+            dropped += (size_t)n;
+        }
+        if (dropped) Log(L"⚠️ Bỏ " + std::to_wstring(dropped) + L" byte trả lời muộn của lệnh trước", 1);
+    }
 
     // 2) Apply timeouts (blocking)
 	if (timeoutMs > 0) {    // nếu timeoutMs > 0 thì áp dụng timeout cho send/recv bằng setsockopt với SO_RCVTIMEO và SO_SNDTIMEO, giá trị timeout được chuyển từ milliseconds sang DWORD (milliseconds), đặt recv timeout bằng timeoutMs và send timeout tối đa 2000ms để tránh block quá lâu trong send)
@@ -454,6 +494,16 @@ bool RciClient::SendFrame(const std::vector<uint8_t>& frame, std::vector<uint8_t
         return std::string::npos;
         };
 
+    // [R56] Hạn chờ tổng (kể cả khi phải bỏ qua khung trả lời muộn của lệnh khác).
+    bool skippedStale = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs > 0 ? timeoutMs : 0);
+    auto onTimeout = [&]() {
+        Log(L"⬅️ RX timeout (lệnh 0x" + Hex2Local(cmdid) + L")", 1);
+        std::lock_guard<std::mutex> lock(mtx_);
+        rxPending_.clear();
+        return false;
+    };
+
 	while (true) {  // vòng lặp để nhận dữ liệu cho đến khi tìm được frame trả lời hợp lệ hoặc gặp lỗi/timeout
         // resync: find header
 		size_t h = find_header(acc);    // tìm vị trí header hợp lệ trong buffer tạm, nếu có rác ở đầu buffer thì sẽ bị loại bỏ dần qua mỗi vòng lặp cho đến khi tìm được header hợp lệ hoặc buffer hết dữ liệu, nếu tìm thấy header ở vị trí h > 0 thì xóa phần rác ở đầu buffer trước khi tiếp tục xử lý
@@ -481,6 +531,18 @@ bool RciClient::SendFrame(const std::vector<uint8_t>& frame, std::vector<uint8_t
 					if (frameEnd > 0) { // nếu xác định được vị trí kết thúc của frame trả lời thì sẽ cắt buffer tạm từ đầu đến vị trí đó để lấy frame trả lời, sau đó lưu phần dư còn lại vào rxPending_ để sử dụng cho lần nhận tiếp theo, nếu parse frame trả lời thành công và checksum hợp lệ thì sẽ trả về true, nếu không hợp lệ thì sẽ tiếp tục vòng lặp để nhận thêm dữ liệu
                         reply.assign(acc.begin(), acc.begin() + frameEnd);
 
+                        // [2026-12-06 R56] Khung trả lời của LỆNH KHÁC (trả lời muộn của lệnh trước tới sau khi đã gửi lệnh này):
+                        // bỏ qua và đọc tiếp, không trả về như trả lời của lệnh hiện tại (trước đây gây lệch cặp gửi/nhận
+                        // liên tiếp -> status lỗi 5 lần -> mất kết nối giả khi đang in).
+                        uint8_t rcmd = 0xFF;
+                        if (cmdid != 0xFF && TryGetCmdIdFromReply(reply, rcmd) && rcmd != cmdid) {
+                            Log(L"⚠️ Bỏ trả lời muộn của lệnh 0x" + Hex2Local(rcmd) + L" (đang chờ lệnh 0x" + Hex2Local(cmdid) + L")", 1);
+                            acc.erase(acc.begin(), acc.begin() + frameEnd);
+                            reply.clear();
+                            skippedStale = true;
+                            continue;
+                        }
+
                         // save leftover
                         {
                             std::lock_guard<std::mutex> lock(mtx_);
@@ -497,6 +559,12 @@ bool RciClient::SendFrame(const std::vector<uint8_t>& frame, std::vector<uint8_t
         }
 
         // need more data
+        if (skippedStale && timeoutMs > 0) {   // [R56] đã bỏ qua khung khác: chỉ chờ phần thời gian còn lại
+            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+            if (left <= 0) return onTimeout();
+            DWORD rcvTo = (DWORD)left;
+            setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (char*)&rcvTo, sizeof(rcvTo));
+        }
 		uint8_t tmp[1024];  // buffer tạm để nhận dữ liệu mới từ recv, mỗi lần recv có thể nhận một phần dữ liệu và sẽ được cộng dồn vào buffer tạm acc để tiếp tục tìm kiếm frame trả lời hợp lệ, nếu recv trả về 0 thì có nghĩa là peer đã đóng kết nối, nếu trả về SOCKET_ERROR thì kiểm tra lỗi có phải là WSAETIMEDOUT (timeout) hay không, nếu timeout thì log timeout và clear rxPending_ để tránh xử lý dữ liệu cũ trong lần nhận tiếp theo, nếu lỗi khác thì log lỗi chi tiết và mark disconnected
 		int n = recv(s, (char*)tmp, sizeof(tmp), 0);    // gọi recv để nhận dữ liệu mới từ socket, nếu recv trả về số byte đã nhận thì sẽ cộng dồn vào buffer tạm acc, nếu recv trả về 0 thì có nghĩa là peer đã đóng kết nối, nếu trả về SOCKET_ERROR thì kiểm tra lỗi có phải là WSAETIMEDOUT (timeout) hay không, nếu timeout thì log timeout và clear rxPending_ để tránh xử lý dữ liệu cũ trong lần nhận tiếp theo, nếu lỗi khác thì log lỗi chi tiết và mark disconnected
 
@@ -507,14 +575,7 @@ bool RciClient::SendFrame(const std::vector<uint8_t>& frame, std::vector<uint8_t
         }
 		if (n == SOCKET_ERROR) {    // nếu recv trả về SOCKET_ERROR thì kiểm tra lỗi có phải là WSAETIMEDOUT (timeout) hay không, nếu timeout thì log timeout và clear rxPending_ để tránh xử lý dữ liệu cũ trong lần nhận tiếp theo, nếu lỗi khác thì log lỗi chi tiết và mark disconnected
             int err = WSAGetLastError();
-            if (err == WSAETIMEDOUT) {
-                Log(L"⬅️ RX timeout", 1);
-                {
-                    std::lock_guard<std::mutex> lock(mtx_);
-                    rxPending_.clear();
-                }
-                return false;
-            }
+            if (err == WSAETIMEDOUT) return onTimeout();
             Log(L"❌ recv() failed Err=" + std::to_wstring(err), 2);
             MarkDisconnected_NoThrow();
             return false;
@@ -650,22 +711,22 @@ bool RciClient::StartPrint() {
 /* Function: StopPrint()
  * Mục đích: Gửi lệnh Stop Print (0x12) (simple wrapper).
  */
-bool RciClient::StopPrint() {
-    return SendAndWaitAck(0x12, {});
+bool RciClient::StopPrint(int timeoutMs) {
+    return SendAndWaitAck(0x12, {}, timeoutMs);
 }
 
 /* Function: StartJet()
  * Mục đích: Gửi lệnh Start Jet (0x0F) và chờ ACK.
  */
 bool RciClient::StartJet() {
-    return SendAndWaitAck(0x0F, {}, 3000);
+    return SendAndWaitAck(0x0F, {}, 10000);
 }
 
 /* Function: StopJet()
  * Mục đích: Gửi lệnh Stop Jet (0x10) và chờ ACK.
  */
 bool RciClient::StopJet() {
-    return SendAndWaitAck(0x10, {}, 3000);
+    return SendAndWaitAck(0x10, {}, 10000);
 }
 
 /* Function: LoadMessage(name, printCount)

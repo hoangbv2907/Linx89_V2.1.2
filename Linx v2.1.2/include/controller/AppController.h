@@ -148,7 +148,32 @@ private:
     bool persistLoaded_ = false;                   // đã load dữ liệu persist trong phiên này chưa
 	bool isTargetConfirmed_ = false;               // đã xác nhận target count với máy in
 
-    uint32_t printBaseline_ = 0;                   // [2026-11-18 R38] print count của máy lúc bắt đầu in; số đã in = count - baseline
+    // [2026-12-06 R56] Đếm sản lượng theo TỪNG BƯỚC TĂNG của bộ đếm máy (thay cho "count - mốc" của R38):
+    //  - bộ đếm giảm (bị đặt lại trên máy) -> vẫn cộng dồn tiếp, có cảnh báo;
+    //  - máy đổi sang bản tin khác khi đang in -> dừng in, báo lỗi, không báo "đã đạt";
+    //  - không đọc được bộ đếm lúc bắt đầu -> huỷ in (trước đây mốc = 0 -> báo "đã đạt" sai).
+    bool        jobActive_ = false;                // đang theo dõi một lượt in do phần mềm bắt đầu
+    int         jobPrinted_ = 0;                   // số đã in của lượt này (cộng dồn)
+    uint32_t    lastMachineCount_ = 0;             // bộ đếm máy ở lần đọc gần nhất
+    std::string jobMessage_;                       // bản tin của lượt in (141D lúc bắt đầu)
+    bool        lastRawPrinting_ = false;          // máy đang in ở lần status trước (phát hiện lúc máy dừng)
+    bool        foreignPrintWarned_ = false;       // đã cảnh báo "máy in không do phần mềm bắt đầu"
+    std::chrono::steady_clock::time_point lastProgressSave_{};
+    // [2026-12-06 R57] Lượt in KHÔNG kết thúc khi máy ngừng in / ngắt kết nối / mở lại phần mềm; chỉ kết thúc khi SET lô mới
+    // hoặc bấm IN với nội dung khác. Bấm IN lại cùng nội dung -> đếm tiếp (tạm dừng / in tiếp).
+    std::wstring jobContent_;                      // nội dung in của lượt (so khi bấm IN lại để biết "in tiếp")
+    bool        msgMismatch_ = false;              // máy đang ở bản tin khác bản tin của lượt (tạm ngừng đếm)
+    bool        rebaseline_ = false;               // lần đọc tới chỉ lấy mốc, không cộng (sau SET / quay lại bản tin)
+    bool        suspectPending_ = false;           // [R57] lần đọc trước bất thường (giảm / nhảy vọt), chờ lần sau xác nhận
+    bool        suspectDown_ = false;
+    uint32_t    suspectValue_ = 0;
+    bool        hasCountTime_ = false;             // lastCountTime_ hợp lệ
+    std::chrono::steady_clock::time_point lastCountTime_{};   // thời điểm lần đọc bộ đếm được chấp nhận gần nhất
+    void StartJobTracking(const std::wstring& content, uint32_t machineCount, const std::string& msg);
+    bool ReadPrintCount(bool allowStop);           // đọc 141D, cộng dồn sản lượng; allowStop: được gửi lệnh dừng khi đủ
+    void FinishJob();                              // máy đã dừng in: đọc bộ đếm lần cuối, ghi số thật (kể cả thừa), lưu
+    bool StopPrintReliable(const std::wstring& why);   // gửi Dừng in; không có trả lời thì kiểm tra + gửi lại (tối đa 3 lần)
+    bool StopRequested() const { return requestQueue_.UrgentPending(); }   // người dùng vừa bấm DỪNG / Ngắt
     // [2026-11-24 R54] Hỏi số đã in dày hơn (100 ms) khi GẦN ĐỦ sản lượng để giảm in thừa ở tốc độ cao.
     bool     nearTarget_ = false;                  // còn lại <= max(kNearMinRemaining, tốc độ * kNearLookaheadSec)
     double   printRate_ = 0;                       // tốc độ in ước lượng (bản / giây), làm mượt từ các lần đếm
@@ -175,8 +200,6 @@ private:
     // ================== Request handlers ==================
     // Poll/status
     void HandleStatusRequest();                    // RCI STATUS 0x14
-    // Đồng bộ print count (thường: đọc/refresh số lượng đã in từ máy qua RCI)
-    void HandlePrintCountRequest();
 
     // Print
     void HandleStartPrintRequest(const Request& request);    // Start printing

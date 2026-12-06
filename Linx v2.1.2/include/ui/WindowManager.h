@@ -98,6 +98,7 @@ private:
     void RefreshRoleUi();                     // [2026-11-23 R45] phát hiện phiên Giám sát tự hết -> ghi nhật ký
     void OnMessageSelected();                 // [2026-11-22 R44] người dùng chọn bản tin trong ô chọn
     void OnSettingsClicked(int tab = 0);   // [2026-11-22 R43] ⚙ Cài đặt (Kết nối / Nhật ký / Bản quyền / Giới thiệu)
+    void SetDebugEnabled(bool on);         // [2026-12-04 R55] bật/tắt Debug RCI + cửa sổ hiển thị gửi/nhận
     void ApplySettings(const AppSettings& s, bool save);   // áp dụng cài đặt vào chương trình (và lưu file)
     void SaveWindowPlacement();            // lưu vị trí / kích thước cửa sổ vào settings.json
     void LicenseTick();         // [2026-11-22 R42] cộng giờ chạy, cảnh báo sắp hết hạn

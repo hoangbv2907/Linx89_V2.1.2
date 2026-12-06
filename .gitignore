@@ -12,3 +12,6 @@ git/
 *.ilk
 UpgradeLog*.htm
 last_print_data.json
+# [R55] thư mục mã nguồn debug/ (không phải thư mục build Debug/)
+!Linx v2.1.2/include/debug/
+!Linx v2.1.2/src/debug/

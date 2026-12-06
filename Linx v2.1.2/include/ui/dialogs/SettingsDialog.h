@@ -1,5 +1,5 @@
 // [2026-11-22 R43] Cửa sổ Cài đặt (một biểu tượng ⚙ duy nhất) gồm các thẻ:
-//   Kết nối | Nhật ký | Bản quyền (gia hạn) | Giới thiệu
+//   Kết nối | Nhật ký | Bản quyền (gia hạn) | Tài khoản | Debug | Giới thiệu
 #pragma once
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -17,11 +17,13 @@ struct SettingsContext {
     bool readOnly = false;                                // [R48] Vận hành viên: xem được, mọi ô chỉnh sửa bị vô hiệu (trừ Đổi người dùng)
     std::wstring roleText;                                // cấp đang đăng nhập (hiển thị trong thẻ Bảo mật)
     std::function<int()> switchUser;                      // mở hộp thoại đăng nhập; trả cấp mới (0 = hủy)
+    bool debugOn = false;                                 // [R55] Debug gửi/nhận RCI đang bật
+    std::function<void(bool)> setDebug;                   // [R55] bật/tắt Debug (áp dụng ngay, không cần Lưu)
 };
 
 class SettingsDialog {
 public:
-    enum Tab { Connection = 0, Logs = 1, License = 2, Security = 3, About = 4 };
+    enum Tab { Connection = 0, Logs = 1, License = 2, Security = 3, Debug = 4, About = 5 };   // [R55] thêm thẻ Debug
     // Hiện hộp thoại modal. initialTab: thẻ mở sẵn (vd License khi đã hết hạn).
     static void Run(HWND parent, SettingsContext& ctx, int initialTab = Connection);
 };

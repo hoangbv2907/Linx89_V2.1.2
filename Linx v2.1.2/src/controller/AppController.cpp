@@ -37,7 +37,12 @@ static const int kPollIntervalMs = 300;                               // chu k�
 static const int kNearPollIntervalMs = 100;                           // [R54] chu kỳ hỏi print count khi gần đủ sản lượng
 static const int kNearMinRemaining = 5;                               // [R54] gần đủ: còn <= 5 bản ...
 static const double kNearLookaheadSec = 1.5;                          // [R54] ... hoặc còn <= tốc độ in * 1.5 giây
-static const int kPollTimeoutMs = 500;                                // timeout cho lệnh poll (status / print count)
+static const int kPollTimeoutMs = 500;
+static const int kStopFirstTimeoutMs = 700;                           // [R56] lần gửi Dừng in đầu: chờ ngắn, không có trả lời thì kiểm tra + gửi lại
+static const int kStopRetryTimeoutMs = 2000;                          // [R56] lần gửi lại (manual: Wait For Stop Print có thể giữ ACK tới ~1,5 s)
+static const double kMaxJumpBase = 20;        // [2026-12-06 R57] bộ đếm tăng > 20 + 100 bản/giây x thời gian từ lần đọc trước
+static const double kMaxPrintRatePerSec = 100; //   -> coi là bất thường, chờ lần đọc sau xác nhận
+static const int kProgressSaveMs = 2000;                             // [R56] lưu tiến độ khi đang in tối đa mỗi 2 s                                // timeout cho lệnh poll (status / print count)
 
 // [2026-11-13 R13] Chuyển what() (ANSI code page) sang wstring đúng, thay cho cách copy từng byte (sai với non-ASCII).
 static std::wstring AnsiToWide(const char* s) {
@@ -394,10 +399,21 @@ void AppController::SetLastIp(const std::wstring& ip) {
 }
 // ================== Data persistence ==================
 void AppController::SavePrintDataOnExit() {
+    // [2026-12-06 R57] Dữ liệu lượt in do luồng worker ghi: luồng khác (UI) gọi khi worker đang chạy thì bỏ qua
+    // (worker tự lưu khi SET / khi in / khi đổi nội dung; lúc thoát lưu SAU khi worker dừng) -> không tranh chấp dữ liệu.
+    if (workerThread_.joinable() && std::this_thread::get_id() != workerThread_.get_id()) return;
     PrintPersistData data;
     data.message = WideToUtf8(printerModel_->GetCurrentJobContent());
     data.targetCount = printerModel_->GetTargetCount();
     data.printedCount = printerModel_->GetCurrentCount();
+    // [2026-12-06 R57] lưu cả lượt in đang theo dõi (số đã in + bộ đếm máy tương ứng) để mở lại phần mềm vẫn đếm tiếp
+    data.jobActive = jobActive_;
+    if (jobActive_) {
+        data.printedCount = (uint32_t)jobPrinted_;
+        data.jobContent = WideToUtf8(jobContent_);
+        data.jobMessage = jobMessage_;
+        data.machineCount = lastMachineCount_;
+    }
     PrintPersistStorage::Save(data);
 }
 
@@ -412,6 +428,17 @@ void AppController::LoadPrintDataOnStart() {
 
     printerModel_->SetCurrentJob(Utf8ToWide(d.message), d.targetCount);
     printerModel_->UpdateJobProgress(d.printedCount);
+    // [2026-12-06 R57] khôi phục lượt in (gọi trước khi chạy luồng worker): máy còn in khi mở lại phần mềm -> đếm tiếp
+    // từ bộ đếm máy đã lưu (kể cả các bản in trong lúc phần mềm tắt) và tự dừng khi đủ.
+    if (d.jobActive && !d.jobMessage.empty()) {
+        jobActive_ = true;
+        jobPrinted_ = (int)d.printedCount;
+        jobContent_ = Utf8ToWide(d.jobContent);
+        jobMessage_ = d.jobMessage;
+        lastMachineCount_ = d.machineCount;
+        hasCountTime_ = false;
+        isTargetConfirmed_ = d.targetCount > 0 && d.printedCount < d.targetCount;   // cho phép bấm IN để in tiếp
+    }
     SendStateUpdate();
 }
 
@@ -605,7 +632,7 @@ void AppController::DoPeriodicPoll() {
         if (!requestQueue_.Empty()) return;
     }
     if (ShouldGetPrintCount()) {
-        HandlePrintCountRequest();
+        ReadPrintCount(true);   // [R56]
     }
     if (ShouldAutoStartJet()) {
         HandleStartJetRequest();
@@ -714,6 +741,14 @@ void AppController::HandleStatusRequest() {
     }
 
     hasLastStatus_ = true;
+
+    // [2026-12-06 R56] Máy vừa chuyển từ ĐANG IN sang không in (đủ sản lượng / bấm DỪNG / dừng trên máy / lỗi):
+    // đọc bộ đếm lần cuối để tính cả các bản in sau lần hỏi gần nhất, ghi số thật (kể cả in thừa).
+    if (lastRawPrinting_ && !raw.printing) FinishJob();
+    // [2026-12-06 R57] Máy BẮT ĐẦU in lại (bấm IN trên bảng điều khiển sau lỗi / sau khi đủ...): lượt in vẫn mở -> đếm tiếp,
+    // cho phép gửi lại lệnh dừng khi đủ sản lượng.
+    if (!lastRawPrinting_ && raw.printing && jobActive_) stopAtTargetSent_ = false;
+    lastRawPrinting_ = raw.printing;
 
     // =========================
     // C) UPDATE STATE MACHINE
@@ -835,56 +870,166 @@ void AppController::HandleStatusRequest() {
     printerModel_->SetState(st);
     SendStateUpdate();
 }
-// Đồng bộ print count
-void AppController::HandlePrintCountRequest() {
-    if (!rciClient_ || !rciClient_->IsConnected()) return;
+// [2026-12-06 R56] Đọc bộ đếm máy (141D) và cộng dồn sản lượng theo từng bước tăng (thay "count - mốc" của R38).
+// allowStop = true: đủ sản lượng thì gửi lệnh dừng (poll thường); false: chỉ cập nhật số (lần đọc cuối sau khi máy dừng).
+bool AppController::ReadPrintCount(bool allowStop) {
+    if (!rciClient_ || !rciClient_->IsConnected()) return false;
 
     uint32_t count = 0;
     std::string msgName;
+    if (!rciClient_->RequestMessagePrintCount(count, msgName, "", kPollTimeoutMs)) return false;
+    if (msgName.empty()) return false;
+    while (!msgName.empty() && msgName.back() == ' ') msgName.pop_back();
 
-    if (!rciClient_->RequestMessagePrintCount(count, msgName, "", kPollTimeoutMs)   /* [2026-11-16 R24] 3000 -> 500 ms */) return;
-    if (msgName.empty()) return;
+    if (!jobActive_) {
+        // Máy đang in nhưng KHÔNG phải lượt in do phần mềm bắt đầu (in từ bảng điều khiển, hoặc phần mềm mở lại giữa chừng):
+        // chỉ theo dõi, KHÔNG tự dừng theo số lượng (không biết mốc bắt đầu).
+        if (allowStop && !foreignPrintWarned_) {
+            foreignPrintWarned_ = true;
+            SendLogMessage(L"⚠️ Máy đang in nhưng không phải lệnh IN từ phần mềm - phần mềm KHÔNG tự dừng theo số lượng", 1);
+        }
+        lastMachineCount_ = count;
+        return true;
+    }
 
-    // [2026-11-18 R38] Số đã in = count hiện tại - count lúc bắt đầu in (máy có thể đã giữ count cũ / count do 140D đặt).
+    // Máy đã chuyển sang bản tin khác (đổi trên bảng điều khiển) -> bộ đếm không thuộc lượt in này.
+    // [2026-12-06 R57] KHÔNG đóng lượt in: tạm ngừng đếm, dừng in 1 lần; quay lại đúng bản tin thì đếm tiếp.
+    if (!jobMessage_.empty() && _stricmp(msgName.c_str(), jobMessage_.c_str()) != 0) {
+        if (!msgMismatch_) {
+            msgMismatch_ = true;
+            SendLogMessage(L"⛔ Máy đã chuyển sang bản tin '" + Utf8ToWide(msgName) + L"' trong khi lượt in dùng '" + Utf8ToWide(jobMessage_) +
+                L"' - tạm ngừng tính sản lượng (đã in " + std::to_wstring(jobPrinted_) + L") và dừng in", 2);
+            SavePrintDataOnExit();
+            if (allowStop) StopPrintReliable(L"đổi bản tin");
+        }
+        return true;
+    }
+    const auto tnow = std::chrono::steady_clock::now();
+    if (msgMismatch_ || rebaseline_) {   // lấy mốc mới, không cộng (bộ đếm vừa bị SET / thuộc lúc máy ở bản tin khác)
+        if (msgMismatch_)
+            SendLogMessage(L"↩️ Máy đã quay lại bản tin '" + Utf8ToWide(jobMessage_) + L"' - đếm tiếp từ " + std::to_wstring(jobPrinted_), 1);
+        msgMismatch_ = false; rebaseline_ = false; suspectPending_ = false;
+        lastMachineCount_ = count; lastCountTime_ = tnow; hasCountTime_ = true;
+        return true;
+    }
+
+    // [2026-12-06 R57] Giá trị bất thường (bộ đếm GIẢM, hoặc tăng nhanh hơn mức máy có thể in) phải được lần đọc kế tiếp
+    // xác nhận mới dùng: 1 lần đọc sai không làm báo "đã đạt" sai / dừng sớm (N5).
+    const double dt = hasCountTime_ ? std::chrono::duration<double>(tnow - lastCountTime_).count() : -1.0;
+    const bool down = count < lastMachineCount_;
+    const bool jump = !down && dt >= 0 && (double)(count - lastMachineCount_) > kMaxJumpBase + kMaxPrintRatePerSec * dt;
+    if (down || jump) {
+        if (!suspectPending_) {
+            suspectPending_ = true; suspectDown_ = down; suspectValue_ = count;
+            return true;   // chờ lần đọc sau
+        }
+    }
+    else if (suspectPending_ && (suspectDown_ || suspectValue_ > count)) {
+        SendLogMessage(L"⚠️ Bỏ qua 1 lần đọc bộ đếm bất thường (" + std::to_wstring(suspectValue_) + L", trước đó " +
+            std::to_wstring(lastMachineCount_) + L", hiện tại " + std::to_wstring(count) + L")", 1);
+    }
+    suspectPending_ = false;
+
+    uint32_t delta = 0;
+    if (!down) {
+        delta = count - lastMachineCount_;
+    }
+    else {   // bộ đếm GIẢM 2 lần liên tiếp: bị đặt lại trên máy -> coi như đếm lại từ 0
+        delta = count;
+        SendLogMessage(L"⚠️ Bộ đếm trên máy giảm từ " + std::to_wstring(lastMachineCount_) + L" về " + std::to_wstring(count) +
+            L" (bị đặt lại?) - tiếp tục cộng dồn sản lượng", 1);
+    }
+    lastMachineCount_ = count;
+    lastCountTime_ = tnow; hasCountTime_ = true;
+    jobPrinted_ += (int)delta;
+    const int printed = jobPrinted_;
     const int targetCount = printerModel_->GetTargetCount();
-    const int printed = (count >= printBaseline_) ? (int)(count - printBaseline_) : 0;
-    {   // [R54] ước lượng tốc độ in và xác định "gần đủ sản lượng"
-        const auto tnow = std::chrono::steady_clock::now();
-        if (hasPrevCount_ && count >= prevCount_) {
+
+    {   // [R54] ước lượng tốc độ in và xác định "gần đủ sản lượng" (theo số đã in cộng dồn)
+        if (hasPrevCount_ && (uint32_t)printed >= prevCount_) {
             const double dt = std::chrono::duration<double>(tnow - prevCountTime_).count();
             if (dt > 0.05) {
-                const double inst = (count - prevCount_) / dt;
+                const double inst = (printed - (int)prevCount_) / dt;
                 printRate_ = printRate_ <= 0 ? inst : 0.5 * printRate_ + 0.5 * inst;
             }
         }
-        prevCount_ = count; prevCountTime_ = tnow; hasPrevCount_ = true;
+        prevCount_ = (uint32_t)printed; prevCountTime_ = tnow; hasPrevCount_ = true;
         const int remaining = targetCount - printed;
         nearTarget_ = targetCount > 0 && remaining > 0 &&
             remaining <= (std::max)(kNearMinRemaining, (int)std::ceil(printRate_ * kNearLookaheadSec));
     }
 
-    if (targetCount > 0 && printed >= targetCount) {
-        printerModel_->UpdateJobProgress(targetCount);
-        // [2026-11-18 R38] ĐỦ SẢN LƯỢNG -> tạm dừng in để tránh in thừa (chỉ gửi 1 lần; lỗi thì thử lại ở chu kỳ sau).
-        if (!stopAtTargetSent_) {
-            stopAtTargetSent_ = true;
-            isTargetConfirmed_ = false;
-            SendLogMessage(L"✅ Đã đạt số lượng in", 4);
-            if (rciClient_->StopPrint()) {
-                SendLogMessage(L"⏹️ Đủ sản lượng - đã gửi lệnh tạm dừng in", 0);
-            }
-            else {
-                stopAtTargetSent_ = false;
-                isTargetConfirmed_ = true;
-                SendLogMessage(L"❌ Đủ sản lượng nhưng gửi lệnh dừng in thất bại - sẽ thử lại", 2);
-            }
+    const bool changed = printed != printerModel_->GetCurrentCount();
+    printerModel_->UpdateJobProgress(printed);   // [R56] hiển thị số THẬT (có thể lớn hơn mục tiêu nếu in thừa)
+
+    if (allowStop && targetCount > 0 && printed >= targetCount && !stopAtTargetSent_) {
+        // ĐỦ SẢN LƯỢNG -> dừng in để tránh in thừa (gửi lại nếu máy không xác nhận).
+        stopAtTargetSent_ = true;
+        isTargetConfirmed_ = false;
+        SendLogMessage(L"✅ Đã đạt số lượng in", 4);
+        if (StopPrintReliable(L"đủ sản lượng")) {
+            SendLogMessage(L"⏹️ Đủ sản lượng - đã dừng in", 0);
+        }
+        else {
+            stopAtTargetSent_ = false;
+            isTargetConfirmed_ = true;
+            SendLogMessage(L"❌ Đủ sản lượng nhưng chưa dừng được máy - sẽ thử lại", 2);
         }
     }
-    else {
-        printerModel_->UpdateJobProgress(printed);
-    }
 
-    lastCommandTime_ = std::chrono::steady_clock::now();
+    // [R56] Lưu tiến độ định kỳ khi đang in (mất điện giữa ca không mất số đã in).
+    const auto now = std::chrono::steady_clock::now();
+    if (changed && now - lastProgressSave_ >= std::chrono::milliseconds(kProgressSaveMs)) {
+        lastProgressSave_ = now;
+        SavePrintDataOnExit();
+    }
+    lastCommandTime_ = now;
+    return true;
+}
+
+// [2026-12-06 R56] Máy đã dừng in: đọc bộ đếm lần cuối, báo số thật (kể cả in thừa / còn thiếu), lưu tiến độ.
+// [2026-12-06 R57] KHÔNG đóng lượt in: máy in lại (bấm IN trên máy sau lỗi, hoặc bấm IN trên phần mềm) thì đếm tiếp và vẫn tự dừng khi đủ.
+void AppController::FinishJob() {
+    if (!jobActive_) return;
+    ReadPrintCount(false);
+    const int target = printerModel_->GetTargetCount();
+    const int printed = jobPrinted_;
+    std::wstring msg;
+    int level = 4;
+    if (target > 0 && printed < target) {
+        msg = L"⏸️ Máy ngừng in: đã in " + std::to_wstring(printed) + L"/" + std::to_wstring(target) +
+            L" (còn thiếu " + std::to_wstring(target - printed) + L") - bấm IN để in tiếp";
+    }
+    else {
+        msg = L"📊 Kết thúc lượt in: đã in " + std::to_wstring(printed) + L"/" + std::to_wstring(target);
+        if (target > 0 && printed > target) { msg += L" (in thừa " + std::to_wstring(printed - target) + L")"; level = 1; }
+    }
+    SendLogMessage(msg, level);
+    lastProgressSave_ = std::chrono::steady_clock::now();
+    SavePrintDataOnExit();
+    SendStateUpdate();
+}
+
+// [2026-12-06 R56] Gửi Dừng in tin cậy: lần đầu chờ ngắn; không có xác nhận thì hỏi trạng thái, máy còn in thì gửi lại
+// (manual: khi dùng encoder, máy có thể không trả lời lệnh dừng đầu tiên). Tối đa 3 lần.
+bool AppController::StopPrintReliable(const std::wstring& why) {
+    for (int attempt = 1; attempt <= 3; ++attempt) {
+        if (!rciClient_ || !rciClient_->IsConnected()) return false;
+        if (rciClient_->StopPrint(attempt == 1 ? kStopFirstTimeoutMs : kStopRetryTimeoutMs)) {
+            if (attempt > 1) SendLogMessage(L"⏹️ Máy xác nhận dừng in sau " + std::to_wstring(attempt) + L" lần gửi", 1);
+            lastCommandTime_ = std::chrono::steady_clock::now();
+            return true;
+        }
+        const PrinterStatus s = rciClient_->RequestStatusEx();
+        if (s.valid && !s.printing) {
+            SendLogMessage(L"⏹️ Máy đã dừng in (không nhận được xác nhận lệnh dừng)", 1);
+            return true;
+        }
+        if (attempt < 3)
+            SendLogMessage(L"⚠️ Lệnh dừng in (" + why + L") chưa được máy xác nhận - gửi lại lần " + std::to_wstring(attempt + 1), 1);
+    }
+    SendLogMessage(L"❌ Gửi lệnh dừng in 3 lần không thành công - HÃY DỪNG IN TRÊN MÁY", 2);
+    return false;
 }
 // Print
 // [2026-11-13 R07] Quy trình in theo tài liệu RCI (MP65969-7):
@@ -901,6 +1046,12 @@ void AppController::HandleStartPrintRequest(const Request& req) {
         SendLogMessage(L"⚠️ Vui lòng SET lại số lượng trước khi in", 1);
         return;
     }
+    // [2026-12-06 R56] Người dùng bấm DỪNG trong lúc chuỗi lệnh bắt đầu in đang chạy -> huỷ, KHÔNG gửi Start Print.
+    auto aborted = [&]() {
+        if (!StopRequested()) return false;
+        SendLogMessage(L"⏹️ Huỷ lệnh IN vì đã bấm DỪNG", 1);
+        return true;
+    };
     PrinterStatus raw = rciClient_->RequestStatusEx();
     if (!raw.valid) {   // [2026-11-16 R18]
         SendLogMessage(L"Không đọc được trạng thái máy in - huỷ in", 2);
@@ -919,10 +1070,12 @@ void AppController::HandleStartPrintRequest(const Request& req) {
         std::lock_guard<std::mutex> lock(nameMutex_);
         messageName = printMessageName_;
     }
+    if (aborted()) return;
     if (!raw.jetOn && !HandleStartJetRequest()) {
         SendLogMessage(L"Không bật được jet - huỷ in", 2);
         return;
     }
+    if (aborted()) return;
     // (2) Load message
     if (!messageName.empty()) {
         const uint16_t cnt = (uint16_t)(std::min)(req.count, 65535);
@@ -936,6 +1089,7 @@ void AppController::HandleStartPrintRequest(const Request& req) {
     }
     // (3) Remote field data (UTF-8). [2026-11-18 R33] kích thước dữ liệu phải BẰNG đúng kích thước remote field:
     //     đọc 157D, từ chối nếu dài hơn, đệm khoảng trắng nếu ngắn hơn.
+    if (aborted()) return;
     std::string padded;
     if (!PrepareRemoteValue(WideToUtf8(printerModel_->GetState().remoteFieldName), req.data, padded, false)) {
         return;
@@ -949,31 +1103,95 @@ void AppController::HandleStartPrintRequest(const Request& req) {
             return;
         }
     }
-    // [2026-11-18 R38] Mốc count của máy trước khi in; số đã in = count - mốc.
-    {
-        uint32_t c0 = 0; std::string n0;
-        printBaseline_ = rciClient_->RequestMessagePrintCount(c0, n0, "", kPollTimeoutMs) ? c0 : 0;
-    }
-    // (4) Start print (đã kiểm tra ACK + P-STATUS)
-    if (!rciClient_->StartPrint()) {
-        SendLogMessage(L"Lỗi StartPrint", 2);
+    if (aborted()) return;
+    // [2026-12-06 R56] Bộ đếm máy + bản tin lúc bắt đầu (bắt buộc; trước đây đọc lỗi thì mốc = 0 -> báo "đã đạt" sai).
+    uint32_t c0 = 0; std::string n0;
+    if (!rciClient_->RequestMessagePrintCount(c0, n0, "", kPollTimeoutMs) &&
+        !rciClient_->RequestMessagePrintCount(c0, n0, "", 1000)) {
+        SendLogMessage(L"❌ Không đọc được bộ đếm của máy (141D) - huỷ in để tránh tính sai sản lượng", 2);
         return;
     }
-    stopAtTargetSent_ = false;
-    ResetRateTracking();
-    printerModel_->SetCurrentJob(req.data, req.count);
-    SendLogMessage(L"Đã gửi job in mới (RCI chuẩn)", 4);
-    lastCommandTime_ = std::chrono::steady_clock::now();
-}
+    while (!n0.empty() && n0.back() == ' ') n0.pop_back();
+    if (aborted()) return;
 
-void AppController::HandleStopPrintRequest() {
-    if (rciClient_ && rciClient_->IsConnected()) {
-        if (!rciClient_->StopPrint()) {
-            SendLogMessage(L"Lỗi gửi lệnh StopPrint", 2);
+    // [2026-12-06 R57] IN TIẾP: lượt in trước chưa đủ, cùng nội dung + cùng bản tin -> đếm tiếp từ số đã in (bấm DỪNG = tạm dừng).
+    const int target = printerModel_->GetTargetCount();
+    const bool resume = jobActive_ && jobPrinted_ > 0 && target > 0 && jobPrinted_ < target &&
+        req.data == jobContent_ && !jobMessage_.empty() && _stricmp(n0.c_str(), jobMessage_.c_str()) == 0;
+    if (resume) {
+        if (!msgMismatch_ && !rebaseline_ && c0 > lastMachineCount_) {   // bản in lúc phần mềm không theo dõi (vd đang mất kết nối)
+            const uint32_t extra = c0 - lastMachineCount_;
+            jobPrinted_ += (int)extra;
+            SendLogMessage(L"⚠️ Bộ đếm máy tăng thêm " + std::to_wstring(extra) + L" trong lúc tạm dừng - đã cộng vào sản lượng", 1);
+        }
+        lastMachineCount_ = c0;
+        lastCountTime_ = std::chrono::steady_clock::now(); hasCountTime_ = true;
+        msgMismatch_ = false; rebaseline_ = false; suspectPending_ = false;
+        printerModel_->UpdateJobProgress(jobPrinted_);
+        if (jobPrinted_ >= target) {
+            isTargetConfirmed_ = false;
+            SendLogMessage(L"✅ Đã đủ sản lượng (" + std::to_wstring(jobPrinted_) + L"/" + std::to_wstring(target) + L") - không in tiếp", 4);
+            SavePrintDataOnExit();
+            SendStateUpdate();
             return;
         }
     }
-    SendLogMessage(L"Đã gửi lệnh dừng in, chờ máy in phản hồi...", 4);
+    else {
+        if (jobActive_ && jobPrinted_ > 0 && jobPrinted_ < target)
+            SendLogMessage(L"ℹ️ Bắt đầu lượt in mới (nội dung / bản tin khác) - bỏ tiến độ lượt trước " +
+                std::to_wstring(jobPrinted_) + L"/" + std::to_wstring(target), 1);
+        StartJobTracking(req.data, c0, n0);
+        printerModel_->SetCurrentJob(req.data, req.count);
+    }
+    // [2026-12-06 R57] Lượt in được bật TRƯỚC khi gửi Start Print: máy trả lời chậm / mất trả lời nhưng vẫn in
+    // thì vẫn đếm và tự dừng khi đủ (N2).
+    jobActive_ = true;
+    stopAtTargetSent_ = false;
+    foreignPrintWarned_ = false;
+    ResetRateTracking();
+    lastProgressSave_ = std::chrono::steady_clock::now();
+    SavePrintDataOnExit();
+    // (4) Start print (đã kiểm tra ACK + P-STATUS)
+    if (!rciClient_->StartPrint()) {
+        const PrinterStatus s = rciClient_->IsConnected() ? rciClient_->RequestStatusEx() : PrinterStatus{};
+        if (s.valid && !s.printing) {
+            SendLogMessage(L"Lỗi StartPrint", 2);
+            return;
+        }
+        if (!s.valid) {   // không biết máy có in hay không: lượt in vẫn mở -> nếu máy in thì vẫn đếm + tự dừng khi đủ
+            SendLogMessage(L"⚠️ Máy không xác nhận lệnh Start Print và chưa đọc được trạng thái - kiểm tra máy; "
+                L"nếu máy in, phần mềm vẫn đếm và tự dừng khi đủ", 2);
+            return;
+        }
+        SendLogMessage(L"⚠️ Máy không xác nhận lệnh Start Print nhưng ĐANG IN - vẫn theo dõi sản lượng và tự dừng khi đủ", 1);
+    }
+    if (resume)
+        SendLogMessage(L"▶️ In tiếp: đã in " + std::to_wstring(jobPrinted_) + L"/" + std::to_wstring(target), 4);
+    else
+        SendLogMessage(L"Đã gửi job in mới (RCI chuẩn)", 4);
+    lastCommandTime_ = std::chrono::steady_clock::now();
+}
+
+// [2026-12-06 R57] Bắt đầu theo dõi một lượt in mới: số đã in = 0, mốc = bộ đếm máy hiện tại.
+void AppController::StartJobTracking(const std::wstring& content, uint32_t machineCount, const std::string& msg) {
+    jobActive_ = true;
+    jobPrinted_ = 0;
+    jobContent_ = content;
+    jobMessage_ = msg;
+    lastMachineCount_ = machineCount;
+    lastCountTime_ = std::chrono::steady_clock::now(); hasCountTime_ = true;
+    msgMismatch_ = false; rebaseline_ = false; suspectPending_ = false;
+}
+
+void AppController::HandleStopPrintRequest() {
+    // [2026-12-06 R56] Chưa kết nối: KHÔNG được báo "đã gửi lệnh dừng" (trước đây báo sai).
+    if (!rciClient_ || !rciClient_->IsConnected()) {
+        SendLogMessage(L"❌ Chưa kết nối máy in - KHÔNG gửi được lệnh dừng. Hãy dừng in trên máy", 2);
+        return;
+    }
+    // [R56] gửi lại nếu máy không xác nhận (vd encoder dừng giữa bản in)
+    if (!StopPrintReliable(L"bấm DỪNG")) return;
+    SendLogMessage(L"⏹️ Đã gửi lệnh dừng in", 4);
     lastCommandTime_ = std::chrono::steady_clock::now();
 }
 // Job/content/count
@@ -1006,9 +1224,17 @@ void AppController::HandleSetCountRequest(const Request& req) {
     // ✅ cập nhật model sau khi printer OK
     stopAtTargetSent_ = false;   // [2026-11-18 R38]
     isTargetConfirmed_ = true;
+    // [2026-12-06 R57] SET = lô mới: bỏ tiến độ lượt trước. Không giả định 140D đặt bộ đếm máy bằng bao nhiêu (C1):
+    // lần đọc bộ đếm tới chỉ lấy mốc; bấm IN sẽ đọc mốc mới.
+    if (jobActive_ && jobPrinted_ > 0)
+        SendLogMessage(L"ℹ️ SET số lượng mới - bắt đầu lô mới (tiến độ lô trước: " + std::to_wstring(jobPrinted_) + L")", 1);
+    rebaseline_ = true;
+    suspectPending_ = false;
+    jobPrinted_ = 0;
     int curPrinted = printerModel_->GetCurrentCount();
     printerModel_->SetCurrentJob(printerModel_->GetCurrentJobContent(), newTarget);
     printerModel_->UpdateJobProgress(0);
+    SavePrintDataOnExit();   // [2026-12-06 R57] lưu trên worker (trước đây UI gọi lưu ngay sau SetCount - trước khi worker xử lý)
 
     SendStateUpdate();
     SendLogMessage(L"✅ Đã gửi số lượng in lên máy (0x8C)", 4);
@@ -1393,6 +1619,9 @@ void AppController::HandleConnectRequest(const Request& req) {
 
 void AppController::HandleDisconnectRequest() {
     DisableAutoReconnect();
+    if (jobActive_) {   // [2026-12-06 R57] GIỮ lượt in: kết nối lại thì đếm tiếp (kể cả bản in trong lúc ngắt) và tự dừng khi đủ
+        SavePrintDataOnExit();
+    }
 
     jetTransitioning_ = false;   // ⬅️ RESET
     hasInitialStatus_ = false;   // ⬅️ RESET

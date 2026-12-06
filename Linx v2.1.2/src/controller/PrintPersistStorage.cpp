@@ -39,12 +39,26 @@ bool PrintPersistStorage::Save(const PrintPersistData& data){
     j["message"] = data.message;
     j["target"] = data.targetCount;
     j["printed"] = data.printedCount;
+	j["jobActive"] = data.jobActive;          // [2026-12-06 R57]
+	j["jobContent"] = data.jobContent;
+	j["jobMessage"] = data.jobMessage;
+	j["machineCount"] = data.machineCount;
 
-	// Ghi dữ liệu JSON vào file
-	std::ofstream ofs(path, std::ios::binary);  // Mở file để ghi, nếu file không tồn tại sẽ được tạo mới
-	if (!ofs) return false; // Kiểm tra xem file đã mở thành công chưa
-	ofs << j.dump(4);   // Ghi dữ liệu JSON vào file
-	ofs.close();    // Đóng file sau khi ghi
+	// [2026-12-06 R56] Ghi vào file tạm rồi thay file cũ trong một bước (MoveFileEx): mất điện / treo máy giữa lúc ghi
+	// không làm hỏng file đang có (trước đây ghi đè trực tiếp -> file rỗng/hỏng -> mất tiến độ).
+	auto tmp = path;
+	tmp += L".tmp";
+	{
+		std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
+		if (!ofs) return false;
+		ofs << j.dump(4);
+		ofs.flush();
+		if (!ofs) return false;
+	}
+	if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+		DeleteFileW(tmp.c_str());
+		return false;
+	}
 	return true;    // Trả về true nếu lưu thành công
 }
 
@@ -61,6 +75,10 @@ std::optional<PrintPersistData> PrintPersistStorage::Load(){
         data.message = j.value("message", "");
         data.targetCount = j.value("target", 0);
         data.printedCount = j.value("printed", 0);
+		data.jobActive = j.value("jobActive", false);      // [2026-12-06 R57] file cũ không có -> không có lượt in
+		data.jobContent = j.value("jobContent", "");
+		data.jobMessage = j.value("jobMessage", "");
+		data.machineCount = j.value("machineCount", 0u);
 		return data;// Trả về dữ liệu đã tải thành công
     }
 	catch (const nlohmann::json::exception&) {   // [2026-11-13 R14] bỏ biến không dùng	// Nếu có lỗi khi phân tích JSON, ghi log lỗi và trả về std::nullopt

@@ -1,6 +1,7 @@
 ﻿#include "ui/dialogs/SettingsDialog.h"
 #include "ui/dialogs/LicenseDialog.h"
 #include "ui/dialogs/LogViewerDialog.h"
+#include "ui/dialogs/RciDebugWindow.h"   // [R55]
 #include "settings/AppPaths.h"
 #include "common/EncodingUtils.h"
 #include <commctrl.h>
@@ -19,7 +20,8 @@ enum {
     IDC_ST_IP, IDC_ST_AUTO, IDC_ST_MSG,
     IDC_ST_VIEWLOG, IDC_ST_OPENDIR, IDC_ST_KEEP,
     IDC_ST_LICINFO, IDC_ST_MACHINE, IDC_ST_PRINTER, IDC_ST_COPY, IDC_ST_CODE, IDC_ST_ACTIVATE,
-    IDC_ST_ABOUT, IDC_ST_SWITCH
+    IDC_ST_ABOUT, IDC_ST_SWITCH,
+    IDC_ST_DEBUG, IDC_ST_DEBUGSTATE, IDC_ST_DEBUGVIEW, IDC_ST_DEBUGDIR
 };
 
 struct Page { HWND h; int tab; };
@@ -30,6 +32,7 @@ struct State {
     bool done = false;
     HWND hTab = nullptr, hIp = nullptr, hAuto = nullptr, hMsg = nullptr, hKeep = nullptr;
     HWND hLicInfo = nullptr, hCode = nullptr, hAbout = nullptr, hActivate = nullptr;
+    HWND hDebug = nullptr, hDebugState = nullptr;   // [R55]
 };
 
 std::wstring GetText(HWND h) {
@@ -72,7 +75,7 @@ void RefreshLicenseInfo(State* st) {
 }
 
 void RefreshAbout(State* st) {
-    std::wstring t = L"Linx Controller v2.1.2\r\nBY BUI_VAN_HOANG\r\n\r\n";
+    std::wstring t = L"Linx Controller v2.1.2\r\nBY Bùi Văn Hoàng\r\n\r\n";
     t += L"Điều khiển máy in phun Linx 8800 qua giao thức RCI (cổng 29043).\r\n\r\n";
     t += std::wstring(L"Bản build: ") + L"" __DATE__ L" " __TIME__ + L"\r\n";
     //t += L"Thư mục dữ liệu: " + LinxDataDir().wstring() + L"\r\n";
@@ -148,6 +151,22 @@ void OnSave(HWND hwnd, State* st) {
     DestroyWindow(hwnd);
 }
 
+// [R55] Nút ON/OFF Debug: áp dụng ngay (bật thì hiện cửa sổ Debug RCI ở màn hình chính).
+void RefreshDebug(State* st) {
+    const bool on = st->ctx->debugOn;
+    SendMessageW(st->hDebug, BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0);
+    SetWindowTextW(st->hDebug, on ? L"Debug: ON" : L"Debug: OFF");
+    SetWindowTextW(st->hDebugState, on
+        ? L"ĐANG GHI dữ liệu gửi/nhận. Cửa sổ \"Debug RCI\" hiển thị trực tiếp; đóng cửa sổ đó cũng tắt Debug."
+        : L"Đang tắt. Bật để ghi lại mọi khung gửi (TX) / nhận (RX) với máy in.");
+}
+
+void OnDebugToggle(State* st) {
+    st->ctx->debugOn = !st->ctx->debugOn;
+    if (st->ctx->setDebug) st->ctx->setDebug(st->ctx->debugOn);
+    RefreshDebug(st);
+}
+
 // Đổi người dùng: Vận hành -> nhập mật khẩu Giám sát; Giám sát -> về Vận hành (không mật khẩu). Thành công thì đóng Cài đặt.
 void OnSwitchUser(HWND hwnd, State* st) {
     if (!st->ctx->switchUser) return;
@@ -179,6 +198,9 @@ LRESULT CALLBACK SettingsProc(HWND hwnd, UINT m, WPARAM w, LPARAM l) {
         }
         case IDC_ST_ACTIVATE: OnActivate(hwnd, st); break;
         case IDC_ST_SWITCH: OnSwitchUser(hwnd, st); break;
+        case IDC_ST_DEBUG: OnDebugToggle(st); break;
+        case IDC_ST_DEBUGVIEW: RciDebugWindow::RunSavedViewer(hwnd); break;
+        case IDC_ST_DEBUGDIR: ShellExecuteW(hwnd, L"open", LinxLogDir().wstring().c_str(), nullptr, nullptr, SW_SHOWNORMAL); break;
         }
         return 0;
     }
@@ -235,8 +257,8 @@ void SettingsDialog::Run(HWND parent, SettingsContext& ctx, int initialTab) {
 
     st.hTab = CreateWindowExW(0, WC_TABCONTROLW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_CLIPSIBLINGS,
         S(10), S(10), S(580), S(330), hwnd, (HMENU)(INT_PTR)IDC_ST_TAB, inst, nullptr);
-    const wchar_t* names[] = { L"Kết nối", L"Nhật ký", L"Bản quyền", L"Tài khoản", L"Giới thiệu" };
-    for (int i = 0; i < 5; ++i) {
+    const wchar_t* names[] = { L"Kết nối", L"Nhật ký", L"Bản quyền", L"Đăng nhập", L"Debug", L"Giới thiệu" };
+    for (int i = 0; i < 6; ++i) {
         TCITEMW ti{};
         ti.mask = TCIF_TEXT;
         ti.pszText = (LPWSTR)names[i];
@@ -282,8 +304,20 @@ void SettingsDialog::Run(HWND parent, SettingsContext& ctx, int initialTab) {
     // ---- Thẻ 3: Tài khoản (mật khẩu viết cứng trong chương trình, không đổi được) [R46] ----
     mk(3, L"STATIC", (L"Cấp đang đăng nhập: " + ctx.roleText).c_str(), SS_LEFT, 30, 58, 320, 22, 0);
     mk(3, L"BUTTON", ctx.readOnly ? L"Đăng nhập Giám sát..." : L"Về Vận hành viên", WS_TABSTOP | BS_PUSHBUTTON, 370, 52, 180, 30, IDC_ST_SWITCH);
-    // ---- Thẻ 4: Giới thiệu ----
-    st.hAbout = mk(4, L"EDIT", L"", WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 30, 60, 520, 250, IDC_ST_ABOUT);
+    // ---- Thẻ 4: Debug [R55] ----
+    st.hDebug = mk(4, L"BUTTON", L"", WS_TABSTOP | BS_AUTOCHECKBOX | BS_PUSHLIKE, 30, 56, 140, 34, IDC_ST_DEBUG);
+    st.hDebugState = mk(4, L"STATIC", L"", SS_LEFT, 185, 58, 365, 34, IDC_ST_DEBUGSTATE);
+    /*mk(4, L"STATIC", L"Ghi lại mọi khung gửi/nhận với máy in (hex, ACK/NAK, thời gian phản hồi) để kiểm tra dữ liệu có đúng không. "
+        L"Lệnh hỏi định kỳ (14H trạng thái, 8DH số đã in) chỉ được ghi khi dữ liệu thay đổi.",
+        SS_LEFT, 30, 104, 520, 48, 0);*/
+    mk(4, L"BUTTON", L"Xem dữ liệu đã lưu...", WS_TABSTOP | BS_PUSHBUTTON, 30, 162, 200, 30, IDC_ST_DEBUGVIEW);
+    mk(4, L"BUTTON", L"Mở thư mục", WS_TABSTOP | BS_PUSHBUTTON, 245, 162, 200, 30, IDC_ST_DEBUGDIR);
+    //mk(4, L"STATIC", L"File: logs\\rci_trace_YYYY-MM-DD.csv (mỗi ngày một file, xóa theo số ngày giữ nhật ký).",
+    //    SS_LEFT, 30, 206, 520, 20, 0);
+    RefreshDebug(&st);
+
+    // ---- Thẻ 5: Giới thiệu ----
+    st.hAbout = mk(5, L"EDIT", L"", WS_BORDER | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL, 30, 60, 520, 250, IDC_ST_ABOUT);
 
     // nút dưới cùng
     Make(&st, -1, hwnd, L"BUTTON", L"Lưu", WS_TABSTOP | BS_DEFPUSHBUTTON, S(390), S(350), S(90), S(30), IDC_ST_SAVE);
@@ -291,7 +325,7 @@ void SettingsDialog::Run(HWND parent, SettingsContext& ctx, int initialTab) {
 
     // [R48] Vận hành viên: chỉ xem. Vô hiệu mọi ô chỉnh sửa; còn lại: xem nhật ký, sao chép thông tin, Đổi người dùng, Đóng.
     if (ctx.readOnly) {
-        for (HWND h : { st.hIp, st.hAuto, st.hMsg, st.hKeep, st.hCode, st.hActivate, GetDlgItem(hwnd, IDC_ST_SAVE) })
+        for (HWND h : { st.hIp, st.hAuto, st.hMsg, st.hKeep, st.hCode, st.hActivate, st.hDebug, GetDlgItem(hwnd, IDC_ST_SAVE) })
             if (h) EnableWindow(h, FALSE);
     }
 
@@ -301,7 +335,7 @@ void SettingsDialog::Run(HWND parent, SettingsContext& ctx, int initialTab) {
 
     RefreshLicenseInfo(&st);
     RefreshAbout(&st);
-    ShowTab(&st, (initialTab >= 0 && initialTab <= 4) ? initialTab : 0);
+    ShowTab(&st, (initialTab >= 0 && initialTab <= 5) ? initialTab : 0);
 
     RECT pr{}, wr{};
     if (parent && GetWindowRect(parent, &pr) && GetWindowRect(hwnd, &wr))

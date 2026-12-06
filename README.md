@@ -12,6 +12,7 @@ qua giao thức RCI trên TCP. Tham chiếu: *Linx RCI Reference Manual MP65969-
 ## Kết nối
 Máy in lắng nghe Ethernet ở **cổng 29043** (hằng `kRciDefaultPort` trong `CommonTypes.h`).
 RCI không có xác thực/mã hoá — chỉ dùng trong mạng nội bộ cách ly.
+Đặt IP tĩnh cho máy tính chạy phần mềm (cùng dải mạng với máy in), kiểm tra `ping` / cổng 29043: [HUONG_DAN_IP_TINH.md](HUONG_DAN_IP_TINH.md).
 
 ## Quy trình in
 1. Nhập số lượng và nhấn SET (lệnh 140D).
@@ -40,15 +41,16 @@ Header (`.h`) nằm trong `include/`, source (`.cpp`) nằm trong `src/`; cả h
 | `rci/` | Giao thức RCI với máy in (khung gói, lệnh, cảnh báo) | `RciClient`, `RciWarnings`, `MessageBuilder.h` |
 | `controller/` | Logic điều khiển nền: worker thread, hàng đợi lệnh, trạng thái máy in, lưu dữ liệu in | `AppController`, `PrinterModel.h`, `RequestQueue.h`, `MessageDef.h`, `PrintPersist*` |
 | `ui/` | Giao diện chính: cửa sổ, bố cục, nút, ô nhật ký | `WindowManager`, `UIManager`, `UILayout.h`, `ModernButton`, `ToggleSwitch`, `MessageLogger`, `ColorScheme.h`, `FontManager.h` |
-| `ui/dialogs/` | Các hộp thoại | `SettingsDialog`, `PinDialog`, `LicenseDialog`, `LogViewerDialog` |
+| `ui/dialogs/` | Các hộp thoại | `SettingsDialog`, `PinDialog`, `LicenseDialog`, `LogViewerDialog`, `RciDebugWindow` |
 | `auth/` | Đăng nhập 2 cấp, phiên làm việc | `AuthCore` |
 | `license/` | Giới hạn 6000 giờ, mã gia hạn ECDSA | `LicenseCore`, `LicensePublicKey.h` |
+| `debug/` | Ghi dữ liệu gửi/nhận RCI để kiểm tra (R55) | `RciTrace` |
 | `logging/` | Nhật ký kỹ thuật theo ngày, nhật ký sự kiện CSV (chỉ có header) | `Logger.h`, `EventLog.h` |
 | `settings/` | Cài đặt người dùng, đường dẫn dữ liệu | `AppSettings`, `AppPaths.h` |
 | `common/` | Kiểu dữ liệu, tiện ích dùng chung (chỉ có header) | `CommonTypes.h`, `CommonDefs.h`, `EncodingUtils.h`, `ResourceTracker.h`, `ThreadSafeQueue.h` |
 | `third_party/` | Thư viện ngoài (chỉ có header) | `json.hpp` |
 
-`src/main.cpp` là điểm vào. Quy ước `#include`: đường dẫn tính từ `include/` (ví dụ `#include "rci/RciClient.h"`); trình biên dịch cần `/I include` (đã cấu hình trong `.vcxproj`, `build_release.bat`, `testsuild_tests.bat`). Ngoài mã nguồn: `tests/` (bộ test), `tools/` (công cụ tạo mã gia hạn), `installer/`. Solution Explorer hiển thị cùng cây thư mục (Header Files\… / Source Files\…).
+`src/main.cpp` là điểm vào. Quy ước `#include`: đường dẫn tính từ `include/` (ví dụ `#include "rci/RciClient.h"`); trình biên dịch cần `/I include` (đã cấu hình trong `.vcxproj`, `build_release.bat`, `tests\build_tests.bat`). Ngoài mã nguồn: `tests/` (bộ test), `tools/` (công cụ tạo mã gia hạn), `installer/`. Solution Explorer hiển thị cùng cây thư mục (Header Files\… / Source Files\…).
 
 ## Phân quyền 2 cấp (R51)
 - **Vận hành viên** là cấp thấp nhất, **không dùng mật khẩu**: là cấp mặc định ngay khi mở phần mềm (không có màn hình đăng nhập), không giới hạn thời gian. Quyền: kết nối, KHỞI ĐỘNG / DỪNG jet, IN / DỪNG in, chọn bản tin, Upload / Download, SET, Điều chỉnh in bù/trừ; mở ⚙ Cài đặt ở **chế độ chỉ xem** (mọi ô chỉnh sửa, Lưu, Kích hoạt bị vô hiệu).
@@ -62,13 +64,21 @@ Header (`.h`) nằm trong `include/`, source (`.cpp`) nằm trong `src/`; cả h
 - Nhật ký sự kiện: `%LOCALAPPDATA%\LinxController\logs\events_YYYY-MM.csv` (UTF-8, mở được bằng Excel). Nhật ký kỹ thuật `logs\linx_YYYY-MM-DD.log` chỉ ghi cảnh báo + lỗi; tự xóa file quá số ngày đặt trong Cài đặt (mặc định 90) hoặc khi tổng quá 200 MB (cố định).
 - ⚙ Cài đặt › Nhật ký › **Xem lại nhật ký**: chọn tháng, lọc theo ngày / mức độ / từ khoá, xuất CSV, mở thư mục. Nút "Xóa nhật ký" chỉ xóa màn hình, không xóa file.
 
+## Debug dữ liệu gửi/nhận RCI (R55)
+- ⚙ Cài đặt › **Debug** › nút **Debug: ON/OFF** (chỉ Giám sát viên bật/tắt được; Vận hành viên chỉ xem). Bật/tắt có hiệu lực ngay, không cần bấm Lưu; mỗi lần mở phần mềm Debug luôn TẮT.
+- Khi bật: màn hình có thêm cửa sổ **"Debug RCI – dữ liệu gửi/nhận"** (đặt cạnh cửa sổ chính, không chặn thao tác) hiển thị từng khung: giờ (ms), TX/RX, tên lệnh (vd `Request Status (20D)`), số byte, dữ liệu hex, ACK/NAK + P/C-STATUS + mã lỗi NAK, thời gian máy trả lời. Có nút Tạm dừng, Xóa màn hình, Sao chép, Mở thư mục, Tự cuộn. Đóng cửa sổ này = tắt Debug.
+- **Polling** (14H trạng thái, 8DH số đã in) chỉ được ghi khi khung gửi hoặc dữ liệu trả lời **khác lần trước**; dòng kế tiếp ghi "(bỏ qua N lần hỏi giống trước)". Các lệnh khác (khởi động/dừng, in, chọn bản tin, gửi nội dung, SET...) luôn được ghi; timeout / mất kết nối ghi là LỖI.
+- Lưu file: `%LOCALAPPDATA%\LinxController\logs\rci_trace_YYYY-MM-DD.csv` (UTF-8, mở được bằng Excel; cột Thời gian, Hướng, Lệnh, Tên lệnh, Số byte, Dữ liệu hex, Ghi chú). Tự xóa theo số ngày giữ nhật ký.
+- ⚙ Cài đặt › Debug › **Xem dữ liệu đã lưu...**: chọn ngày, lọc theo từ khoá (tên lệnh, hex, ACK/NAK), "Chỉ hiện lỗi (NAK / timeout)", sao chép, mở thư mục.
+- Khi TẮT, phần gửi/nhận chỉ kiểm tra một cờ, không ảnh hưởng tốc độ hỏi máy in.
+
 ## Giới hạn thời gian sử dụng và gia hạn (R42)
 - Hạn mức ban đầu **6000 giờ chương trình chạy** (cộng dồn; chỉnh đồng hồ hệ thống không ảnh hưởng). Thanh tiêu đề hiện số giờ còn lại;
   nhắc khi còn ≤100 / ≤24 / ≤1 giờ.
 - Hết hạn: khoá khởi động jet, in, SET số lượng, gửi nội dung, in bù/trừ. Vẫn kết nối / dừng in / dừng jet / xem nhật ký / nhập mã.
 - Gia hạn: ⚙ Cài đặt › **Bản quyền** → "Sao chép thông tin" (mã máy tính + serial máy in, lệnh 152D) gửi nhà cung cấp → nhận mã → dán → Kích hoạt.
   Mã ký ECDSA P-256, gắn với **mã máy tính + serial máy in**, mỗi mã dùng một lần. Phần mềm chỉ giữ khoá công khai.
-- Nhà cung cấp tạo mã bằng **`LicenseKeygenGui.exe`** (cửa sổ, build bằng `toolsuild_keygen.bat`; tự tách mã máy + serial từ nội dung khách gửi, seq tự tăng, ghi lịch sử `issued_codes.csv`) hoặc bản dòng lệnh `tools\LicenseKeygen.cpp` (khoá riêng KHÔNG nằm trong repo). Xem `HUONG_DAN.txt` cạnh khoá riêng.
+- Nhà cung cấp tạo mã bằng **`LicenseKeygenGui.exe`** (cửa sổ, build bằng `tools\build_keygen.bat`; tự tách mã máy + serial từ nội dung khách gửi, seq tự tăng, ghi lịch sử `issued_codes.csv`) hoặc bản dòng lệnh `tools\LicenseKeygen.cpp` (khoá riêng KHÔNG nằm trong repo). Xem `HUONG_DAN.txt` cạnh khoá riêng.
 - Giới hạn: chống được người dùng thông thường, không chống được người có chuyên môn (xoá cả file lẫn registry, vá exe).
 
 ## Build và test
@@ -85,3 +95,7 @@ Chạy cả ba bộ test: `tests\build_tests.bat` (bộ `AppControllerTests` c�
 
 ## Nhật ký thay đổi
 Xem [CHANGELOG.md](CHANGELOG.md) — các thay đổi được gắn mã `Rnn` kèm ngày trong code.
+Lịch sử theo từng phiên chỉnh sửa (yêu cầu, thay đổi, kết quả test): [LICH_SU_CHINH_SUA.md](LICH_SU_CHINH_SUA.md).
+Đánh giá rủi ro và kết quả sau khi sửa: [tests/RISK_ASSESSMENT.md](tests/RISK_ASSESSMENT.md).
+Dữ liệu từng lệnh RCI (khung hex mẫu, trình tự theo thao tác, bảng mã lỗi) để đối chiếu với cửa sổ Debug: [GHI_CHU_DU_LIEU_RCI.md](GHI_CHU_DU_LIEU_RCI.md).
+Khi chương trình bị lỗi nặng, file `crash_*.dmp` + `crash_*.txt` được ghi vào `%LOCALAPPDATA%\LinxController\logs` (gửi kèm khi báo lỗi).
