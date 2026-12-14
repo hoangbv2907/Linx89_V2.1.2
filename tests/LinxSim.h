@@ -21,8 +21,29 @@ struct LinxSim {
     std::vector<std::pair<std::string, int>> fieldDefs{ { "RemoteField1", 5 } };
     std::map<std::string, int> msgField;
     int FieldIdxOf(const std::string& msg) const { auto it = msgField.find(msg); return it == msgField.end() ? 0 : it->second; }
+    // [2026-12-14 R62] bản tin NHIỀU field: msgFields[msg] = danh sách chỉ số trong fieldDefs (theo thứ tự 157D trả về).
+    // Không khai báo -> 1 field như cũ (msgField).
+    std::map<std::string, std::vector<int>> msgFields;
+    std::vector<std::pair<std::string, int>> FieldsOf(const std::string& msg) const {
+        std::vector<std::pair<std::string, int>> v;
+        auto it = msgFields.find(msg);
+        if (it != msgFields.end()) { for (int i : it->second) v.push_back(fieldDefs[i]); return v; }
+        v.push_back(fieldDefs[FieldIdxOf(msg)]);
+        return v;
+    }
+    std::map<std::string, std::string> fieldValues;   // giá trị hiện tại của từng field (158D đã ACK)
+    int last158Pairs = 0;                             // số cặp trong lệnh 158D gần nhất đã ACK
     int TotalLen(const std::string& msg) const { int i = FieldIdxOf(msg); return i < (int)fieldDefs.size() ? fieldDefs[i].second : 0; }
     uint32_t counter = 0;             // Message Print Count
+    // [2026-12-12 R59] Định dạng THẬT (trace máy in 07/12, 12/12): 141D chỉ trả 4 byte bộ đếm (không có tên).
+    // true = kiểu cũ theo tài liệu (4 byte + tên 16 byte) để vẫn test được nhánh so tên bản tin.
+    bool countReplyHasName = false;
+    // [2026-12-13 R60] 174D Enhanced Error (MP65969-7 Table 2-12): mask1 bit 24/25 = khong tim thay hop muc / dung moi
+    bool supportEnhanced = true;
+    uint32_t enh1 = 0, enh2 = 0;
+    // Start Jet khi muc/dung moi thap (bit 3/4): tai lieu = ACK roi HUY khoi dong (jet van Stopped);
+    // nakOnLowFluid = true -> NAK 47/48 (Jet command: Ink/Solvent low)
+    bool nakOnLowFluid = false;
     // dieu khien loi
     int statusBadChecksum = 0, statusNak = 0, statusSilent = 0;   // N reply status ke tiep bi loi
     // ghi nhan
@@ -76,6 +97,11 @@ struct LinxSim {
         }
         case 0x0F:     // Start Jet: jet dang chay -> NAK 19 'Jet not idle'
             if (jetState == 0 || jetState == 1) { nak(0x13); break; }
+            if ((enh1 & (0x3Fu << 24)) || (enh2 & 0x3u)) { ack(); break; }   // [R60] thieu/sai/het han hop: ACK nhung khong khoi dong
+            if (errorMask & 0x18) {                                          // [R60] muc / dung moi thap
+                if (nakOnLowFluid) { nak((errorMask & 0x08) ? 0x2F : 0x30); break; }
+                ack(); break;                                                // ACK nhung huy khoi dong: jet van 03
+            }
             if (faultOnStart) { jetState = 4; pStatus = 3; ack(); break; }
             jetState = 1; transitionPolls = 4; ack();
             break;
@@ -110,20 +136,27 @@ struct LinxSim {
             lastField29.assign((const char*)pl.data() + 2, n); ack();
             break;
         }
-        case 0x61: {   // [R44] Request Data Directory: 'M' -> [dem 1 byte] + header 41 byte; KHONG hop le khi dang in -> NAK 20
+        case 0x61: {   // [R44] Request Data Directory; KHONG hop le khi dang in -> NAK 20
+            // [R59] dinh dang THAT: 'M' + so ban tin 2 byte LSB + n x header 41 byte (29 00, size, EHT, width, delay, ten 16, raster 16)
             if (printState != 2) { nak(0x14); break; }
             if (pl.size() != 1) { nak(0x16); break; }
             if (pl[0] != 'M') { ack({ 0 }); break; }
-            Bytes d{ (uint8_t)msgList.size() };
+            Bytes d{ 'M', (uint8_t)msgList.size(), (uint8_t)(msgList.size() >> 8) };
             for (const auto& n : msgList) {
                 Bytes h(41, 0);
-                h[0] = 73; h[2] = 88; h[4] = 6;
+                h[0] = 0x29; h[2] = 88; h[4] = 6;
                 std::copy(n.begin(), n.end(), h.begin() + 9);
                 const std::string rn = "16 QUALITY";
                 std::copy(rn.begin(), rn.end(), h.begin() + 25);
                 d.insert(d.end(), h.begin(), h.end());
             }
             ack(d);
+            break;
+        }
+        case 0xAE: {   // [R60] Enhanced Error Request
+            if (!supportEnhanced) { nak(0x11); break; }
+            ack({ (uint8_t)enh1, (uint8_t)(enh1 >> 8), (uint8_t)(enh1 >> 16), (uint8_t)(enh1 >> 24),
+                  (uint8_t)enh2, (uint8_t)(enh2 >> 8), (uint8_t)(enh2 >> 16), (uint8_t)(enh2 >> 24) });
             break;
         }
         case 0x98: {   // [R42] Request Serial Number: 9 byte (8 ky tu + NUL)
@@ -140,15 +173,15 @@ struct LinxSim {
         }
         case 0x8D: {   // Request Message Print Count
             Bytes d{ (uint8_t)counter, (uint8_t)(counter >> 8), (uint8_t)(counter >> 16), (uint8_t)(counter >> 24) };
-            std::string nm = knownMessage; nm.resize(16, '\0');
-            d.insert(d.end(), nm.begin(), nm.end());
+            if (countReplyHasName) { std::string nm = knownMessage; nm.resize(16, '\0'); d.insert(d.end(), nm.begin(), nm.end()); }
             ack(d);
             break;
         }
         case 0x9D: {   // Request Remote Field Data
             if (!hasRemoteFields) { ack({ 0x00 }); break; }
-            Bytes d{ 1 };
-            { const auto& fd = fieldDefs[FieldIdxOf(knownMessage)];
+            const auto fl = FieldsOf(knownMessage);   // [R62] mọi field của bản tin hiện hành
+            Bytes d{ (uint8_t)fl.size() };
+            for (const auto& fd : fl) {
                 d.push_back(0x1C);
                 std::string nm = fd.first; nm.resize(32, '\0');
                 d.insert(d.end(), nm.begin(), nm.end());
@@ -158,21 +191,36 @@ struct LinxSim {
             break;
         }
         case 0x9E: {   // Send Remote Field Data by Name: n, name\0, data\0 ; sai ten/do dai -> NAK 23
-            if (pl.size() < 3 || pl[0] != 1) { nak(0x17); break; }
+            // [R62] n cặp (tên\0, giá trị\0); một cặp sai tên / độ dài -> NAK 23, KHÔNG field nào bị đổi
+            if (pl.size() < 3 || pl[0] == 0) { nak(0x17); break; }
             if (!messageLoaded) { nak(0x3B); break; }
             if (!hasRemoteFields) { nak(0x3F); break; }
-            std::string rest((const char*)pl.data() + 1, pl.size() - 1);
-            size_t z = rest.find('\0');
-            if (z == std::string::npos) { nak(0x17); break; }
-            std::string nm = rest.substr(0, z), val = rest.substr(z + 1);
-            if (val.empty() || val.back() != '\0') { nak(0x17); break; }
-            val.pop_back();
-            bool okf = false;
-            { const auto& fd = fieldDefs[FieldIdxOf(knownMessage)];
-                if (fd.first == nm && (int)val.size() == fd.second) okf = true; }
+            const int n = pl[0];
+            std::vector<std::pair<std::string, std::string>> pairs;
+            size_t pos = 1;
+            auto readZ = [&](std::string& out) {
+                for (size_t i = pos; i < pl.size(); ++i)
+                    if (pl[i] == 0) { out.assign((const char*)pl.data() + pos, i - pos); pos = i + 1; return true; }
+                return false;
+            };
+            bool okf = true;
+            for (int k = 0; k < n && okf; ++k) {
+                std::string nm, val;
+                okf = readZ(nm) && readZ(val);
+                if (okf) pairs.emplace_back(nm, val);
+            }
+            if (!okf || pos != pl.size()) { nak(0x17); break; }
+            const auto fl = FieldsOf(knownMessage);
+            for (const auto& p : pairs) {
+                bool found = false;
+                for (const auto& fd : fl) if (fd.first == p.first && (int)p.second.size() == fd.second) found = true;
+                if (!found) okf = false;
+            }
             if (!okf) { nak(0x17); break; }
-            lastField158Name = nm;
-            lastField158 = val; ack();
+            for (const auto& p : pairs) fieldValues[p.first] = p.second;
+            last158Pairs = (int)pairs.size();
+            lastField158Name = pairs.front().first;
+            lastField158 = pairs.front().second; ack();
             break;
         }
         default:

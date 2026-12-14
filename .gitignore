@@ -15,3 +15,14 @@ last_print_data.json
 # [R55] thư mục mã nguồn debug/ (không phải thư mục build Debug/)
 !Linx v2.1.2/include/debug/
 !Linx v2.1.2/src/debug/
+.mcp.json
+.agentsroom/handoff-transcript-*.txt
+.agentsroom/handoff-summary-*.md
+.agentsroom/fork-context-*.txt
+.agentsroom/transfer-context-*.txt
+.agentsroom/handoff-context-*.txt
+# Lich su cap ma (ma may, serial khach hang) va seq cua cong cu cap ma - khong dua len git
+tools/out/*.csv
+tools/out/*.txt
+# Ket qua build test
+tests/build_*.txt

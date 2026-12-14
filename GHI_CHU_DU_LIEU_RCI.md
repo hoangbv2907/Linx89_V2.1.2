@@ -2,7 +2,7 @@
 
 Dùng cùng cửa sổ **Debug RCI** (⚙ Cài đặt › Debug › ON) hoặc file `%LOCALAPPDATA%\LinxController\logs\rci_trace_YYYY-MM-DD.csv`.
 Mọi ví dụ hex dưới đây được **sinh bằng chính code của phần mềm** (`RciClient::BuildFrame` cho TX, khung trả lời dùng trong bộ test cho RX) bằng `tests\GenRciExamples.cpp`, nên checksum và byte ESC khớp đúng những gì phần mềm gửi/nhận.
-Tài liệu gốc: *Linx RCI Reference Manual MP65969-7*. Kết nối: **TCP cổng 29043**. Cập nhật: 06/12/2026 (theo code R58).
+Tài liệu gốc: *Linx RCI Reference Manual MP65969-7*. Kết nối: **TCP cổng 29043**. Cập nhật: 13/12/2026 (theo code R60 — **định dạng 97D / 141D đã đối chiếu với máy in thật**, trace 07/12 và 12/12/2026).
 
 ---
 
@@ -11,8 +11,8 @@ Tài liệu gốc: *Linx RCI Reference Manual MP65969-7*. Kết nối: **TCP c�
 ```
 14:05:31.207  TX >>  Request Message Print Count (141D)  [22 byte]
             1B 02 8D 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1B 03 6E
-14:05:31.207  RX <<  Request Message Print Count (141D)  [26 byte]  ACK P=00 C=00 dữ liệu 20 byte, sau 3 ms
-            1B 06 00 00 8D 2A 00 00 00 4D 53 47 31 00 ... 1B 03 28
+14:05:31.207  RX <<  Request Message Print Count (141D)  [12 byte]  ACK P=00 C=00 dữ liệu 4 byte, sau 1 ms
+            1B 06 00 00 8D 14 00 00 00 1B 03 56
 ```
 
 | Phần | Ý nghĩa |
@@ -52,6 +52,7 @@ ESC STX                     ESC ETX
   Ví dụ SET 27 (27 = 0x1B): `1B 02 8C 1B 1B 00 00 00 ...` — dữ liệu thật là `1B 00 00 00`.
 - Số nhiều byte (count, độ dài) là **little-endian** (byte thấp trước): 100 = `64 00 00 00`; 42 = `2A 00 00 00`.
 - Tên bản tin trong 8CH/8DH/1EH: **16 byte**, ASCII, kết thúc bằng `00`, đệm `00`. **Toàn `00` = bản tin đang tải trên máy.**
+- Tên bản tin có dấu tiếng Việt: máy thay ký tự có dấu bằng khoảng trắng (`Bản tin_1` → `B n tin_1` = `42 20 6E 20 74 69 6E 5F 31`); tên dài bị cắt còn 15 ký tự.
 - RX phải có **CMD trùng với lệnh vừa gửi**. Khác → phần mềm bỏ khung đó (log `⚠️ Bỏ trả lời muộn của lệnh 0xXX`) và chờ tiếp.
 
 ---
@@ -61,7 +62,7 @@ ESC STX                     ESC ETX
 | CMD (hex / dec) | Tên | Dữ liệu gửi | Dữ liệu trả lời (sau CMD) | Chờ tối đa | Phần mềm gửi khi |
 |---|---|---|---|---|---|
 | **14H / 20D** | Request Status | (không) | `jetState(1) printState(1) errorMask(4, LE)` | 500 ms | Hỏi định kỳ 300 ms; đầu mỗi thao tác IN / chọn bản tin / làm mới danh sách; sau lệnh dừng không có ACK |
-| **8DH / 141D** | Request Message Print Count | tên 16 byte (toàn 00) | `count(4, LE) tên bản tin(16)` | 500 ms (3000 ms khi Tải về) | Khi máy đang in: mỗi 300 ms, **100 ms khi gần đủ**; đọc mốc trước Start Print (lỗi thì thử lại 1000 ms); khi máy vừa ngừng in |
+| **8DH / 141D** | Request Message Print Count | tên 16 byte (toàn 00) | **Máy thật: chỉ `count(4, LE)`** (không có tên). Tài liệu: `count(4) tên(16)` — phần mềm nhận cả hai | 500 ms (3000 ms khi Tải về) | Khi máy đang in: mỗi 300 ms, **100 ms khi gần đủ**; đọc mốc trước Start Print (lỗi thì thử lại 1000 ms); khi máy vừa ngừng in |
 | **8CH / 140D** | Set Message Print Count | `count(4, LE)` + tên 16 byte (toàn 00) | (không) | 3000 ms | Bấm **SET** |
 | **1EH / 30D** | Load Print Message | tên 16 byte + `printCount(2, LE)` | (không) | 3000 ms | Bấm IN (count = số lượng, tối đa 65535); chọn bản tin (count = 0) |
 | **9DH / 157D** | Request Remote Field Data | (không) | `n(1)` + n × [`1C` tên(32) maxChars(1) autoLoad(1) 00 00] | 3000 ms | Bấm IN; gửi nội dung; Tải về; sau khi kết nối; sau khi chọn bản tin |
@@ -71,7 +72,8 @@ ESC STX                     ESC ETX
 | **0FH / 15D** | Start Jet | (không) | (không) | 10000 ms | Bật jet; bấm IN khi jet đang tắt |
 | **10H / 16D** | Stop Jet | (không) | (không) | 10000 ms | Tắt jet |
 | **98H / 152D** | Request Serial Number | (không) | serial 9 byte (8 ký tự + `00`) | 2000 ms | Sau khi kết nối (dùng cho mã gia hạn) |
-| **61H / 97D** | Request Data Directory | `4D` ('M') | `số bản tin(1)` + mỗi bản tin 41 byte (tên ở byte 9–24) | 3000 ms | Sau khi kết nối; làm mới danh sách. **Máy đang in → NAK C=14** |
+| **61H / 97D** | Request Data Directory | `4D` ('M') | **`4D` + số bản tin(2, LE)** + mỗi bản tin 41 byte: `29 00` size(2) EHT(1) width(2) delay(2) **tên(16)** raster(16) | 1000 ms | Sau khi kết nối; làm mới danh sách. **Máy đang in → NAK C=14** |
+| **AEH / 174D** | Enhanced Error Request | (không) | `mask1(4, LE) mask2(4, LE)` — Table 2-12: mask1 bit 24/25 **không tìm thấy hộp mực / dung môi**, 26/27 hộp không hợp lệ, 28/29 hộp hết hạn; mask2 bit 0/1 sai loại mực / dung môi. Máy không hỗ trợ → NAK C=11 | 500 ms | Mỗi 5 s (1 s khi đang khởi động jet); **ngay trước Start Jet**. Chỉ 8800/8900/Linx 10 |
 
 > 1DH (29D, Download Remote Field) vẫn có trong code nhưng **không còn dùng** từ R47 (thay bằng 9EH).
 
@@ -105,7 +107,11 @@ ESC STX                     ESC ETX
 | 14H: đang in | `1B 06 00 00 14 00 04 00 00 00 00 1B 03 DF` | print=04 |
 | 14H: cảnh báo Ink Low | `1B 06 00 00 14 00 02 08 00 00 00 1B 03 D9` | mask = `08 00 00 00` → bit 3 |
 | 14H: lỗi máy | `1B 06 07 00 14 04 02 00 00 00 00 1B 03 D6` | P=07 (Ink Tank Empty), jet=04 (Fault) |
-| 8DH: 42 bản, `MSG1` | `1B 06 00 00 8D 2A 00 00 00 4D 53 47 31 00 … 00 1B 03 28` | count = `2A 00 00 00` = 42 |
+| 8DH (máy thật): bộ đếm 20 | `1B 06 00 00 8D 14 00 00 00 1B 03 56` | count = `14 00 00 00` = 20, **không có tên** |
+| 8DH (kiểu tài liệu): 42 bản, `MSG1` | `1B 06 00 00 8D 2A 00 00 00 4D 53 47 31 00 … 00 1B 03 28` | count = 42, tên `MSG1` |
+| 61H (máy thật): 1 bản tin | `1B 06 00 00 61 4D 01 00 29 00 DF 00 06 5C 00 00 00 42 20 6E 20 74 69 6E 5F 31 00 … 31 36 20 53 54 44 20 4C 49 4E 00 … 1B 03 9E` | 44 byte = `4D` + `01 00` + 41; tên `B n tin_1` |
+| 61H (máy thật): 23 bản tin | `1B 06 00 00 61 4D 17 00 29 00 …` (954 byte trên dây) | 946 byte = 3 + 23 × 41 |
+| 61H (máy thật): không có bản tin | dữ liệu `4D 00 00` | 3 byte |
 | 9DH: 1 field `RemoteField1`, 5 ký tự | `1B 06 00 00 9D 01 1C 52 65 6D 6F 74 65 46 69 65 6C 64 31 00 … 00 05 01 00 00 1B 03 B6` | n=1, maxChars=05 |
 | 98H: serial `SN123456` | `1B 06 00 00 98 53 4E 31 32 33 34 35 36 00 1B 03 89` | |
 | ACK 11H (bắt đầu in OK) | `1B 06 00 00 11 1B 03 E6` | |
@@ -125,9 +131,10 @@ Khi đối chiếu, tìm đúng chuỗi lệnh dưới đây trong cửa sổ De
 
 | Thao tác | Chuỗi lệnh | Ghi chú |
 |---|---|---|
-| **Kết nối** | TCP 29043 → `14H` → `98H` → `14H` → `61H 'M'` → (`8DH` nếu chưa biết bản tin) → `9DH` → `8DH` | `61H` bị bỏ nếu máy đang in |
-| **Hỏi định kỳ** | `14H` mỗi 300 ms; khi máy đang in thêm `8DH` mỗi 300 ms (100 ms khi gần đủ) | 5 lần `14H` liên tiếp lỗi → coi là mất kết nối |
-| **IN (lượt mới)** | `14H` → (`0FH` nếu jet tắt) → `1EH` tên + số lượng → `9DH` → `9EH` → `8DH` (mốc) → `11H` | Bấm DỪNG trong lúc này → các bước sau bị huỷ, **không có `11H`** |
+| **Kết nối** | TCP 29043 → `14H` (kiểm tra là máy in, thử 2 lần) → `14H` → `98H` → `14H` → `61H 'M'` → (`8DH` nếu chưa biết bản tin) → `9DH` → `8DH` | `61H` bị bỏ nếu máy đang in. **`14H` không trả lời → ngắt ngay, không gửi `98H/61H/9DH`**, log `❌ Thiết bị … nhận kết nối TCP nhưng KHÔNG trả lời lệnh RCI` (sai IP / không phải máy in) |
+| **Hỏi định kỳ** | `14H` mỗi 300 ms; khi máy đang in thêm `8DH` mỗi 300 ms (100 ms khi gần đủ); `AEH` (174D) mỗi 5 s | 5 lần `14H` liên tiếp lỗi → coi là mất kết nối |
+| **Bật jet** | `14H` → `AEH` → `0FH` | Không gửi `0FH` khi: bit 3/4 (mực/dung môi thấp), P≠00, jet Fault, 174D mask1 bit 24–29 / mask2 bit 0–1 (hộp mực-dung môi), jet đang chạy. Log `⛔ Không khởi động jet: …` |
+| **IN (lượt mới)** | `14H` → (`14H` → `AEH` → `0FH` nếu jet tắt) → `1EH` tên + số lượng → `9DH` → `9EH` → `8DH` (mốc) → `11H` | Bấm DỪNG trong lúc này → các bước sau bị huỷ, **không có `11H`** |
 | **IN tiếp** (sau DỪNG, cùng nội dung) | Giống lượt mới; log `▶️ In tiếp: đã in X/Y` | Số đã in giữ nguyên, chỉ in phần còn thiếu |
 | **`11H` không có trả lời** | `11H` (timeout 3 s) → `14H` | `14H` báo đang in → vẫn theo dõi và tự dừng khi đủ |
 | **Đủ sản lượng** | `8DH` (count ≥ mục tiêu) → `12H` | Không ACK trong 700 ms → `14H` → `12H` (2 s) → … tối đa 3 lần |
@@ -218,8 +225,12 @@ Bảng đầy đủ: `src/rci/RciWarnings.cpp` (`DecodeCStatus`).
 | `❌ Reply không hợp lệ (sai khung/checksum)` | Tính lại CHK theo mục 2 | Nhiễu, khung bị cắt |
 | `ACK` cho `11H` nhưng P≠00 | Máy nhận lệnh nhưng **không in** | Xem P-STATUS (mục 6.2) |
 | `12H` lặp 2–3 lần | Máy không ACK lệnh dừng kịp (encoder dừng giữa bản in) | Bình thường nếu lần sau ACK; hết 3 lần → **dừng tay trên máy** |
-| `8DH` count giảm | Bộ đếm bị đặt lại trên máy | Phần mềm chờ lần đọc sau xác nhận rồi cộng tiếp |
-| Tên bản tin trong `8DH` khác bản tin đang in | Đổi bản tin trên bảng điều khiển | Phần mềm tạm ngừng đếm và gửi `12H` |
+| Màn hình máy báo thiếu hộp mực/dung môi nhưng `14H` không có bit nào | Đúng tài liệu: các cảnh báo này chỉ có trong `AEH` (174D) | Xem RX của `AEH`: mask1 byte thứ 4 (bit 24–31) |
+| `NAK` cho `0FH`, C=2F / 30 | Jet command: Ink low / Solvent low | Châm mực/dung môi; phần mềm báo lý do |
+| `0FH` ACK nhưng jet vẫn `03` | Máy huỷ khởi động (mực/dung môi thấp, thiếu hộp) | Log `⛔ Máy huỷ khởi động jet` |
+| `8DH` count giảm | Bộ đếm bị đặt lại trên máy | Phần mềm chờ lần đọc sau xác nhận; giảm về giá trị nhỏ (đặt lại) thì cộng tiếp |
+| `8DH` count nhảy / giảm bất thường, được lần đọc sau xác nhận | Đổi bản tin trên bảng điều khiển (máy thật **không trả tên** trong `8DH` nên chỉ nhận ra qua bộ đếm) | Log `⛔ Bộ đếm máy thay đổi bất thường` → không cộng, lấy mốc mới, gửi `12H`; bấm IN lại = in tiếp |
+| Tên bản tin trong `8DH` khác bản tin đang in (chỉ với máy có trả tên) | Đổi bản tin trên bảng điều khiển | Phần mềm tạm ngừng đếm và gửi `12H` |
 | `9EH` bị NAK 17 | Độ dài giá trị ≠ maxChars của `9DH` | So số byte giá trị (trước `00` cuối) với maxChars |
 
 ---

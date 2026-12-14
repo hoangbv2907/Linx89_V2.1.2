@@ -5,6 +5,7 @@ AppController và RciClient. là data model + request model cho toàn hệ thố
 #pragma once
 #include <string>
 #include <vector>
+#include "common/RemoteFields.h"   // [2026-12-14 R62]
 
 // Cổng Ethernet RCI theo tài liệu Linx (MP65969-7, Chapter 1): 29043 cho 5900/7900/CJ400/8800/8900/Linx 10.
 // [2026-11-18] Cho phép đổi cổng khi biên dịch bộ test (/DLINX_RCI_PORT=...) để không đụng simulator đang chạy ở 29043.
@@ -63,8 +64,11 @@ struct PrinterState {
 	// [2026-11-18 R35] cảnh báo/lỗi đang có trên máy (hiển thị trên UI)
 	std::vector<std::wstring> warnings;
 	// [2026-11-18 R36] thông tin đọc từ máy: remote field (tên + số ký tự BẮT BUỘC) và tên message
-	std::wstring remoteFieldName = L"RemoteField1";
+	std::wstring remoteFieldName = L"RemoteField1";   // trường THỨ NHẤT (giữ để tương thích)
 	int remoteFieldMax = 0;     // 0 = chưa biết
+	// [2026-12-14 R62] toàn bộ remote field của bản tin hiện hành (157D, đúng thứ tự máy trả); known=false: chưa đọc được
+	std::vector<RemoteFieldSpec> remoteFields;
+	bool remoteFieldsKnown = false;
 	std::wstring messageName;
 	// [2026-11-22 R42] serial máy in đọc bằng lệnh 152D sau khi kết nối (rỗng = chưa biết) - dùng cho mã gia hạn
 	std::wstring printerSerial;

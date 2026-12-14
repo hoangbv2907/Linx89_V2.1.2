@@ -7,6 +7,7 @@
 #include <richedit.h>
 #include <algorithm>
 #include "common/CommonTypes.h"
+#include "controller/MessageDef.h"   // [R61] kLogTech, màu cảnh báo/lỗi
 // ================== Lifecycle ==================
 UIManager::UIManager() {}
 
@@ -39,11 +40,20 @@ void UIManager::CreateControls() {
     toggleSwitch_->Create(hParent_, 0, 0, 60, 26, IDC_TOGGLE);
     hBtnSettings_ = CreateButton(0, 0, 36, 30, L"⚙", IDC_BTN_SETTINGS);
     // Nội dung in
-    lblContent_ = CreateStatic(0, 0, 10, 10, L"Nội dung in:");
-    hInputValue_ = CreateEdit(0, 0, 10, 10, L"");
+    lblContent_ = CreateStatic(0, 0, 10, 10, L"Dữ liệu in:");
+    // [2026-12-14 R62] tối đa 4 dòng nhập (mỗi remote field một dòng); Layout() đặt vị trí, RebuildFieldRows() ẩn/hiện
+    for (int i = 0; i < kMaxRemoteFields; ++i) {
+        hFieldLbl_[i] = CreateStatic(0, 0, 10, 10, L"");
+        hFieldEdit_[i] = CreateWindowW(L"EDIT", L"", WS_CHILD | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL,
+            0, 0, 10, 10, hParent_, (HMENU)(INT_PTR)(IDC_FIELD_EDIT0 + i), NULL, NULL);
+        hFieldCnt_[i] = CreateStatic(0, 0, 10, 10, L"");
+        const int show = i == 0 ? SW_SHOW : SW_HIDE;
+        ShowWindow(hFieldLbl_[i], show); ShowWindow(hFieldEdit_[i], show); ShowWindow(hFieldCnt_[i], show);
+    }
+    SetWindowTextW(hFieldLbl_[0], L"(chưa đọc trường)");
     hBtnUpload_ = CreateButton(0, 0, 10, 10, L"Upload", IDC_BTN_UPLOAD);
     hBtnDownload_ = CreateButton(0, 0, 10, 10, L"Dowload", IDC_BTN_DOWNLOAD);   // [2026-11-18 R36]
-    hFieldInfo_ = CreateStatic(0, 0, 10, 10, L"Remote field: (chưa đọc từ máy - bấm Tải Về)");
+    hFieldInfo_ = CreateStatic(0, 0, 10, 10, L"Chưa đọc được các trường của bản tin - chọn bản tin hoặc bấm Dowload");
     // [2026-11-22 R44] Chọn bản tin từ danh sách trên máy (97D)
     lblMessage_ = CreateStatic(0, 0, 10, 10, L"Bản tin:");
     hMessageCombo_ = CreateWindowW(L"COMBOBOX", L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST,
@@ -58,7 +68,7 @@ void UIManager::CreateControls() {
         WS_CHILD | WS_VISIBLE | SS_CENTER | SS_CENTERIMAGE,
         0, 0, 10, 10, hParent_, (HMENU)IDC_CURRENT_COUNT, NULL, NULL);
     // [2026-11-18 R37] In bù (+) / trừ (-) khi máy đang chạy
-    lblAdjust_ = CreateStatic(0, 0, 10, 10, L"Bù/Trừ (+/-):");
+    lblAdjust_ = CreateStatic(0, 0, 10, 10, L"In bù:");
     hAdjust_ = CreateWindowW(L"EDIT", L"0", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL,
         0, 0, 10, 10, hParent_, NULL, NULL, NULL);
     hBtnAdjust_ = CreateButton(0, 0, 10, 10, L"Điều chỉnh", IDC_BTN_ADJUST);
@@ -79,8 +89,10 @@ void UIManager::CreateControls() {
     SetWindowLongPtr(hStatusDisplay_, GWL_STYLE, GetWindowLongPtr(hStatusDisplay_, GWL_STYLE) | SS_CENTER);
     // [2026-11-18 R35] Cảnh báo/lỗi của máy in
     lblWarn_ = CreateStatic(0, 0, 10, 10, L"CẢNH BÁO MÁY IN:");
-    hWarnings_ = CreateWindowW(L"EDIT", L"(không có)", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL |
+    // [2026-12-14 R61] RichEdit để tô màu từng dòng: "LỖI: ..." đỏ, "Cảnh báo: ..." vàng đậm
+    hWarnings_ = CreateWindowW(L"RICHEDIT50W", L"(không có)", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_VSCROLL |
         ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 10, 10, hParent_, NULL, NULL, NULL);
+    if (hWarnings_) SendMessage(hWarnings_, EM_SETBKGNDCOLOR, 0, (LPARAM)GetSysColor(COLOR_BTNFACE));
     // Log box
     lblLog_ = CreateStatic(0, 0, 10, 10, L"NHẬT KÝ:");
     messageLogger_->Create(hParent_, 0, 0, 10, 10);
@@ -116,8 +128,8 @@ void UIManager::CreateControls() {
 // [2026-11-22 R43] Đặt lại vị trí / kích thước mọi control khi cửa sổ đổi kích thước (WM_SIZE) hoặc đổi DPI.
 void UIManager::Layout(int clientW, int clientH) {
     if (!hIpAddress_ || !messageLogger_ || !messageLogger_->GetHandle() || clientW <= 0 || clientH <= 0) return;
-    const UiRects r = ComputeLayout(clientW, clientH, dpi_);
-    HDWP dwp = BeginDeferWindowPos(32);
+    const UiRects r = ComputeLayout(clientW, clientH, dpi_, fieldRows_);
+    HDWP dwp = BeginDeferWindowPos(48);
     auto mv = [&](HWND c, const RECT& rc) {
         if (!c || !dwp) return;
         dwp = DeferWindowPos(dwp, c, nullptr, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -125,7 +137,10 @@ void UIManager::Layout(int clientW, int clientH) {
     mv(lblIp_, r.lblIp);          mv(hIpAddress_, r.ip);
     mv(toggleSwitch_ ? toggleSwitch_->GetHandle() : nullptr, r.toggle);
     mv(hBtnSettings_, r.settings);
-    mv(lblContent_, r.lblContent); mv(hInputValue_, r.content);
+    mv(lblContent_, r.lblContent);
+    for (int i = 0; i < kMaxRemoteFields; ++i) {   // [R62]
+        mv(hFieldLbl_[i], r.fieldLbl[i]); mv(hFieldEdit_[i], r.fieldEdit[i]); mv(hFieldCnt_[i], r.fieldCnt[i]);
+    }
     mv(hBtnUpload_, r.upload);    mv(hBtnDownload_, r.download);   mv(hFieldInfo_, r.fieldInfo);
     mv(lblMessage_, r.lblMessage); mv(hBtnMsgRefresh_, r.msgRefresh);
     if (hMessageCombo_ && dwp) {   // chiều cao của combobox gồm cả phần danh sách thả xuống
@@ -195,9 +210,12 @@ void UIManager::SetIPAddress(const std::wstring& ip) {
 // ================== Log / Messaging ==================
 // Append 1 dòng log vào MessageLogger. level dùng để tô màu/biểu tượng (info/warn/error...)
 void UIManager::AddMessage(const std::wstring& text, int level) {
-    EventLog::Append(level, text);   // [2026-11-22 R41] lưu mọi dòng hiện trên màn hình để xem lại
-    if (messageLogger_) {
-        messageLogger_->AddMessage(text, level);
+    // [2026-12-14 R61] màu theo nội dung (⚠️ vàng, ❌ ⛔ 🔴 đỏ); thông tin kỹ thuật chỉ hiện khi bật Debug RCI
+    const int sev = LogSeverity(text, level);
+    const bool tech = LogIsTech(level);
+    EventLog::Append(sev, tech ? L"[KT] " + text : text);   // [2026-11-22 R41] file vẫn ghi cảnh báo/lỗi kỹ thuật
+    if (messageLogger_ && LogVisible(level, showTech_)) {
+        messageLogger_->AddMessage(text, sev);
     }
 }
 // Xóa toàn bộ log trong MessageLogger.
@@ -288,9 +306,16 @@ void UIManager::UpdateJobFields(const std::wstring& content, int target, int pri
         return;
     }
     // 2) Chỉ SetWindowText cho field nào THẬT SỰ đổi
-    if (hInputValue_ && content != lastJobContent_) {
+    if (content != lastJobContent_) {   // [R62] mỗi trường vào đúng dòng của nó
         lastJobContent_ = content;
-        SetWindowTextW(hInputValue_, content.c_str());
+        const auto v = SplitFieldValues(content);
+        for (int i = 0; i < kMaxRemoteFields; ++i) {
+            if (!hFieldEdit_[i]) continue;
+            std::wstring t = i < (int)v.size() ? v[i] : std::wstring();
+            while (!t.empty() && t.back() == L' ') t.pop_back();
+            SetWindowTextW(hFieldEdit_[i], t.c_str());
+            OnFieldEditChanged(i);
+        }
     }
     if (hCount_ && target != lastTarget_) {
         lastTarget_ = target;
@@ -310,24 +335,129 @@ void UIManager::UpdateWarnings(const std::vector<std::wstring>& warnings) {
     if (text.empty()) text = L"(không có)";
     if (text == lastWarningsText_) return;   // không đổi thì không vẽ lại
     lastWarningsText_ = text;
-    SetWindowTextW(hWarnings_, text.c_str());
+    // [2026-12-14 R61] Mỗi dòng một màu: lỗi máy ("LỖI: ...") đỏ, cảnh báo ("Cảnh báo: ...") chữ vàng đậm.
+    SetWindowTextW(hWarnings_, L"");
+    const auto addLine = [&](const std::wstring& line, bool last) {
+        CHARFORMAT2W cf{};
+        cf.cbSize = sizeof(cf);
+        cf.dwMask = CFM_COLOR | CFM_BOLD;
+        const bool err = line.rfind(L"LỖI", 0) == 0;
+        const bool warn = !err && line.rfind(L"Cảnh báo", 0) == 0;
+        cf.crTextColor = err ? kLogErrorColor : warn ? kLogWarnColor : GetSysColor(COLOR_GRAYTEXT);
+        cf.dwEffects = (err || warn) ? CFE_BOLD : 0;
+        const int len = GetWindowTextLengthW(hWarnings_);
+        SendMessageW(hWarnings_, EM_SETSEL, len, len);
+        SendMessageW(hWarnings_, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+        const std::wstring s = last ? line : line + L"\r\n";
+        SendMessageW(hWarnings_, EM_REPLACESEL, FALSE, (LPARAM)s.c_str());
+    };
+    if (warnings.empty()) addLine(L"(không có)", true);
+    for (size_t i = 0; i < warnings.size(); ++i) addLine(warnings[i], i + 1 == warnings.size());
+    SendMessageW(hWarnings_, EM_SETSEL, 0, 0);
 }
 
 // [2026-11-18 R33/R36] Nhãn remote field + giới hạn ô nhập theo kích thước field (dữ liệu phải ĐÚNG bằng kích thước này).
+// [2026-12-14 R62] Mỗi remote field của bản tin hiện hành một dòng nhập (1..4); đổi bản tin -> dựng lại các dòng.
 void UIManager::UpdateRemoteFieldInfo(const PrinterState& state, const std::wstring& messageName) {
+    (void)messageName;
+    std::wstring key = state.messageName + L"|";
+    if (state.remoteFieldsKnown)
+        for (const auto& f : state.remoteFields) key += f.name + L":" + std::to_wstring(f.maxChars) + L";";
+    else key += L"?";
+    if (key != uiFieldsKey_) RebuildFieldRows(state, key);
+
     if (hFieldInfo_) {
-        std::wstring t = L"Remote field: " + state.remoteFieldName;
-        t += (state.remoteFieldMax > 0) ? (L" - " + std::to_wstring(state.remoteFieldMax) + L" ký tự") : L" - (chưa rõ kích thước, bấm Tải Về)";
-        if (!state.messageName.empty()) t += L" | Message: " + state.messageName;
+        std::wstring t;
+        if (!state.remoteFieldsKnown)
+            t = L"Chưa đọc được các trường của bản tin - chọn bản tin hoặc bấm Dowload";
+        else if ((int)state.remoteFields.size() > kMaxRemoteFields)
+            t = L"⛔ Bản tin có " + std::to_wstring(state.remoteFields.size()) + L" trường - phần mềm chỉ hỗ trợ tối đa " +
+                std::to_wstring(kMaxRemoteFields) + L" (không in được)";
+        else
+            t = state.remoteFields.empty() ? L"Bản tin không có trường nhập liệu"
+                                           : (std::to_wstring(state.remoteFields.size()) + L" trường nhập liệu");
+        if (!state.messageName.empty()) t += L" | Bản tin: " + state.messageName;
         if (!state.selectedMessage.empty() && _wcsicmp(state.selectedMessage.c_str(), state.messageName.c_str()) != 0)
             t += L" | sẽ tải '" + state.selectedMessage + L"' khi in";
         if (t != lastFieldInfoText_) { lastFieldInfoText_ = t; SetWindowTextW(hFieldInfo_, t.c_str()); }
     }
-    if (hInputValue_ && state.remoteFieldMax != lastFieldMax_) {
-        lastFieldMax_ = state.remoteFieldMax;
-        SendMessage(hInputValue_, EM_SETLIMITTEXT, state.remoteFieldMax > 0 ? (WPARAM)state.remoteFieldMax : 0, 0);
+}
+
+// [R62] Dựng lại các dòng nhập theo danh sách trường. Giá trị đã nhập được nhớ theo bản tin (trong phiên chạy):
+//   quay lại bản tin cũ -> hiện lại giá trị cũ; bản tin mới -> ô trống (tránh in nhầm dữ liệu của bản tin khác).
+//   Lần đầu đọc được trường (vừa mở chương trình) -> giữ giá trị đang có (nội dung lượt in đã lưu).
+void UIManager::RebuildFieldRows(const PrinterState& state, const std::wstring& key) {
+    const bool firstKnown = !uiFieldsKnown_ && state.remoteFieldsKnown;
+    if (uiFieldsKnown_ && !uiFieldsKey_.empty()) savedFieldValues_[uiFieldsKey_] = ReadFieldEdits();
+    std::vector<std::wstring> values = ReadFieldEdits();
+    if (!firstKnown) {
+        auto it = savedFieldValues_.find(key);
+        values = (it != savedFieldValues_.end()) ? it->second : std::vector<std::wstring>();
+        if (!state.remoteFieldsKnown) values = ReadFieldEdits();   // chưa biết trường: giữ nguyên những gì đang gõ
     }
-    (void)messageName;
+    uiFieldsKey_ = key;
+    uiFieldsKnown_ = state.remoteFieldsKnown;
+    uiFields_ = state.remoteFields;
+
+    const int n = (int)uiFields_.size();
+    const int rows = (std::max)(1, (std::min)(kMaxRemoteFields, n));
+    for (int i = 0; i < kMaxRemoteFields; ++i) {
+        const bool visible = i < rows;
+        ShowWindow(hFieldLbl_[i], visible ? SW_SHOW : SW_HIDE);
+        ShowWindow(hFieldEdit_[i], visible ? SW_SHOW : SW_HIDE);
+        ShowWindow(hFieldCnt_[i], visible ? SW_SHOW : SW_HIDE);
+        if (!visible) { SetWindowTextW(hFieldEdit_[i], L""); continue; }
+        std::wstring lbl;
+        int limit = 0;
+        bool enabled = true;
+        if (!uiFieldsKnown_) lbl = L"(chưa đọc trường)";
+        else if (n == 0) { lbl = L"(không có trường)"; enabled = false; }
+        else { lbl = uiFields_[i].name + L" (" + std::to_wstring(uiFields_[i].maxChars) + L")"; limit = uiFields_[i].maxChars; }
+        SetWindowTextW(hFieldLbl_[i], lbl.c_str());
+        SendMessageW(hFieldEdit_[i], EM_SETLIMITTEXT, limit > 0 ? (WPARAM)limit : 0, 0);
+        std::wstring v = (enabled && i < (int)values.size()) ? values[i] : std::wstring();
+        if (limit > 0 && (int)v.size() > limit) v.resize(limit);
+        SetWindowTextW(hFieldEdit_[i], v.c_str());
+        EnableWindow(hFieldEdit_[i], enabled);
+        OnFieldEditChanged(i);
+    }
+    if (rows != fieldRows_) {
+        fieldRows_ = rows;
+        RECT rc{};
+        GetClientRect(hParent_, &rc);
+        Layout(rc.right, rc.bottom);
+    }
+}
+
+std::vector<std::wstring> UIManager::ReadFieldEdits() const {
+    std::vector<std::wstring> v;
+    for (int i = 0; i < kMaxRemoteFields; ++i) {
+        if (!hFieldEdit_[i]) break;
+        const int len = GetWindowTextLengthW(hFieldEdit_[i]);
+        std::wstring t(len + 1, L'\0');
+        GetWindowTextW(hFieldEdit_[i], &t[0], len + 1);
+        t.resize(len);
+        v.push_back(std::move(t));
+    }
+    return v;
+}
+
+// [R62] Bộ đếm ký tự "6/20" bên phải mỗi dòng.
+void UIManager::OnFieldEditChanged(int idx) {
+    if (idx < 0 || idx >= kMaxRemoteFields || !hFieldEdit_[idx] || !hFieldCnt_[idx]) return;
+    std::wstring t;
+    if (uiFieldsKnown_ && idx < (int)uiFields_.size())
+        t = std::to_wstring(GetWindowTextLengthW(hFieldEdit_[idx])) + L"/" + std::to_wstring(uiFields_[idx].maxChars);
+    SetWindowTextW(hFieldCnt_[idx], t.c_str());
+}
+
+std::wstring UIManager::FieldInputProblem() const {
+    if (!uiFieldsKnown_)
+        return L"⚠️ Chưa đọc được các trường của bản tin - chọn lại bản tin hoặc bấm Dowload";
+    if ((int)uiFields_.size() > kMaxRemoteFields)
+        return L"⛔ Bản tin có " + std::to_wstring(uiFields_.size()) + L" trường - phần mềm chỉ hỗ trợ tối đa " +
+            std::to_wstring(kMaxRemoteFields) + L" trường";
+    return L"";
 }
 
 // [2026-11-18 R37] Đọc độ lệch in bù/trừ (cho phép dấu + hoặc -).
@@ -375,14 +505,14 @@ std::wstring UIManager::GetIPAddress() const {
 	return std::wstring(buf);   // Trả về địa chỉ IP dưới dạng chuỗi
 }
 
-// Lấy nội dung từ edit box nội dung in (hInputValue_).
+// [2026-12-14 R62] Nội dung in = giá trị các dòng của bản tin hiện hành (theo thứ tự 157D), nối bằng kFieldSep.
+// Trường để trống -> chuỗi rỗng (AppController đệm khoảng trắng khi gửi).
 std::wstring UIManager::GetInputText() const {
-	if (!hInputValue_) return L"";  // Kiểm tra handle của điều khiển nhập liệu không rỗng trước khi sử dụng
-	int len = GetWindowTextLengthW(hInputValue_);   // Lấy độ dài văn bản trong điều khiển
-	std::wstring s(len + 1, L'\0'); // Tạo chuỗi với kích thước đủ lớn để chứa văn bản
-	GetWindowTextW(hInputValue_, &s[0], (int)s.size()); // Lấy văn bản từ điều khiển
-	s.resize(len);  // Thay đổi kích thước chuỗi để loại bỏ ký tự null thừa
-	return s;   // Trả về văn bản nhập dưới dạng chuỗi
+    std::vector<std::wstring> v = ReadFieldEdits();
+    size_t n = 1;
+    if (uiFieldsKnown_) n = uiFields_.empty() ? 0 : (std::min)((size_t)kMaxRemoteFields, uiFields_.size());
+    v.resize((std::min)(n, v.size()));
+    return JoinFieldValues(v);
 }
 
 // Lấy số lượng in từ edit box count (hCount_).
@@ -503,6 +633,7 @@ void UIManager::UpdateButtonStateForPrinterState(PrinterState state) {
         startJet = true;
         setCount = true;
         download = true;
+        adjust = true;   // [2026-12-14 R61] in bù cả khi jet đã tắt (bấm IN sẽ tự bật jet và in tiếp)
         btnPrint_.SetCaption(L"IN");
         btnPrint_.SetBaseColor(RGB(200, 200, 200));
         break;

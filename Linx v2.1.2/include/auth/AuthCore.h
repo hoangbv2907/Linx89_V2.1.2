@@ -15,7 +15,7 @@ Không giới hạn số lần nhập sai; không có chức năng đổi / quê
 
 namespace auth {
 
-constexpr const char* kSupervisorPin = "1234";
+constexpr const char* kSupervisorPin = "290700";
 constexpr int kSupervisorSessionHours = 24;
 
 enum class Role { None, Operator, Supervisor };   // None chỉ dùng cho giá trị không hợp lệ; phiên luôn là Operator hoặc Supervisor

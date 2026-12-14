@@ -35,14 +35,16 @@ void MessageLogger::AddMessage(const std::wstring& text, int level) {
 
     CHARFORMAT2 cf{};
     cf.cbSize = sizeof(cf);
-    cf.dwMask = CFM_COLOR;
+    cf.dwMask = CFM_COLOR | CFM_BOLD;
+    cf.dwEffects = 0;
 
     switch (level) {
-    case 1: // WARNING
-        cf.crTextColor = RGB(255, 140, 0);
+    case 1: // WARNING - [2026-12-14 R61] chữ vàng đậm (trước: cam)
+        cf.crTextColor = kLogWarnColor;
+        cf.dwEffects = CFE_BOLD;
         break;
     case 2: // ERROR
-        cf.crTextColor = RGB(220, 20, 60);
+        cf.crTextColor = kLogErrorColor;
         break;
     case 3: // DEBUG
         cf.crTextColor = RGB(0, 120, 215);

@@ -43,7 +43,7 @@ Header (`.h`) nằm trong `include/`, source (`.cpp`) nằm trong `src/`; cả h
 | `ui/` | Giao diện chính: cửa sổ, bố cục, nút, ô nhật ký | `WindowManager`, `UIManager`, `UILayout.h`, `ModernButton`, `ToggleSwitch`, `MessageLogger`, `ColorScheme.h`, `FontManager.h` |
 | `ui/dialogs/` | Các hộp thoại | `SettingsDialog`, `PinDialog`, `LicenseDialog`, `LogViewerDialog`, `RciDebugWindow` |
 | `auth/` | Đăng nhập 2 cấp, phiên làm việc | `AuthCore` |
-| `license/` | Giới hạn 6000 giờ, mã gia hạn ECDSA | `LicenseCore`, `LicensePublicKey.h` |
+| `license/` | Giới hạn 2000 giờ, mã gia hạn ECDSA | `LicenseCore`, `LicensePublicKey.h` |
 | `debug/` | Ghi dữ liệu gửi/nhận RCI để kiểm tra (R55) | `RciTrace` |
 | `logging/` | Nhật ký kỹ thuật theo ngày, nhật ký sự kiện CSV (chỉ có header) | `Logger.h`, `EventLog.h` |
 | `settings/` | Cài đặt người dùng, đường dẫn dữ liệu | `AppSettings`, `AppPaths.h` |
@@ -73,7 +73,7 @@ Header (`.h`) nằm trong `include/`, source (`.cpp`) nằm trong `src/`; cả h
 - Khi TẮT, phần gửi/nhận chỉ kiểm tra một cờ, không ảnh hưởng tốc độ hỏi máy in.
 
 ## Giới hạn thời gian sử dụng và gia hạn (R42)
-- Hạn mức ban đầu **6000 giờ chương trình chạy** (cộng dồn; chỉnh đồng hồ hệ thống không ảnh hưởng). Thanh tiêu đề hiện số giờ còn lại;
+- Hạn mức ban đầu **2000 giờ chương trình chạy** (chỉ đếm khi phần mềm chạy; mã gia hạn đặt lại thời hạn, không cộng dồn; chỉnh đồng hồ hệ thống không ảnh hưởng). Thanh tiêu đề hiện số giờ còn lại;
   nhắc khi còn ≤100 / ≤24 / ≤1 giờ.
 - Hết hạn: khoá khởi động jet, in, SET số lượng, gửi nội dung, in bù/trừ. Vẫn kết nối / dừng in / dừng jet / xem nhật ký / nhập mã.
 - Gia hạn: ⚙ Cài đặt › **Bản quyền** → "Sao chép thông tin" (mã máy tính + serial máy in, lệnh 152D) gửi nhà cung cấp → nhận mã → dán → Kích hoạt.

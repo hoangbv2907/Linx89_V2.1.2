@@ -718,8 +718,12 @@ bool RciClient::StopPrint(int timeoutMs) {
 /* Function: StartJet()
  * Mục đích: Gửi lệnh Start Jet (0x0F) và chờ ACK.
  */
-bool RciClient::StartJet() {
-    return SendAndWaitAck(0x0F, {}, 10000);
+bool RciClient::StartJet(uint8_t* nakCStatus) {
+    if (nakCStatus) *nakCStatus = 0;
+    ParsedReply pr;
+    const bool ok = SendAndWaitAckEx(0x0F, {}, pr, 10000);
+    if (!ok && nakCStatus && pr.ok && !pr.ack) *nakCStatus = pr.c_status;   // [R60] lý do máy từ chối khởi động jet
+    return ok;
 }
 
 /* Function: StopJet()
@@ -910,19 +914,32 @@ bool RciClient::RequestRemoteFields(std::vector<RemoteFieldInfo>& out, int timeo
  * Mục đích: Build payload theo format 0x9E:
  *          [numFields=1][fieldName(<=31)+0][value(<=255)+0] và chờ ACK.
  */
-bool RciClient::SendRemoteFieldDataByName(const std::string& fieldName,const std::string& value,int timeoutMs) 
+bool RciClient::SendRemoteFieldDataByName(const std::string& fieldName,const std::string& value,int timeoutMs)
 {
+    return SendRemoteFieldsByName({ { fieldName, value } }, timeoutMs);
+}
+
+/* [2026-12-14 R62] 158D nhiều trường trong MỘT lệnh: [n][tên1\0][giá trị1\0]...[tênn\0][giá trịn\0].
+ * Tài liệu: một tên sai / sai độ dài -> NAK 23 và KHÔNG trường nào bị đổi (được hết hoặc không gì cả).
+ */
+bool RciClient::SendRemoteFieldsByName(const std::vector<std::pair<std::string, std::string>>& fields, int timeoutMs)
+{
+    if (fields.empty() || fields.size() > 255) return false;
     std::vector<uint8_t> payload;
-	payload.push_back(0x01);    // Số lượng field
-    AppendNullTerminated(payload, fieldName, 31);   //Thêm fieldName 
-	AppendNullTerminated(payload, value, 255);  //Thêm value
+    payload.push_back((uint8_t)fields.size());   // Số lượng field
+    for (const auto& f : fields) {
+        AppendNullTerminated(payload, f.first, 31);    // tên field
+        AppendNullTerminated(payload, f.second, 255);  // giá trị
+    }
     return SendAndWaitAck(0x9E, payload, timeoutMs);
 }
 
 /* Function: RequestMessagePrintCount(outCount, outMsgName, msgNameOpt, timeoutMs)
  * Mục đích: Gửi 0x8D để đọc print count + message name:
  *          payload = msgName 16 bytes (all 0 => current)
- *          response data = count(4 bytes LSB) + msgName(16 bytes)
+ *          response data = count(4 bytes LSB) [+ msgName(16 bytes)]
+ * [2026-12-12 R59] Máy thật (trace 07/12, 12/12): tên toàn 0 -> máy CHỈ trả 4 byte bộ đếm, KHÔNG có tên
+ *          (vd 1B 06 00 00 8D 14 00 00 00 1B 03 56). Chấp nhận dữ liệu >= 4 byte; tên (nếu có) có thể rỗng.
  */
 bool RciClient::RequestMessagePrintCount(uint32_t& outCount,std::string& outMsgName,const std::string& msgNameOpt,int timeoutMs)
 {
@@ -934,7 +951,10 @@ bool RciClient::RequestMessagePrintCount(uint32_t& outCount,std::string& outMsgN
     if (!SendAndGetBody(0x8D, payload, body, timeoutMs)) return false;   // Gửi command
 
     const size_t dataOffset = 3; //Xác định offset data
-    if (body.size() < dataOffset + 4 + 16) return false;    //Kiểm tra kích thước
+    if (body.size() < dataOffset + 4) {    // [R59] tối thiểu 4 byte bộ đếm
+        Log(L"❌ 141D: dữ liệu " + std::to_wstring(body.size() > dataOffset ? body.size() - dataOffset : 0) + L" byte, cần >= 4", 2);
+        return false;
+    }
 
 	const uint8_t* p = body.data() + dataOffset; //Trích xuất count (4 bytes LSB-first)
 	outCount = (uint32_t)p[0] | // Lưu count vào outCount bằng cách kết hợp 4 byte theo thứ tự LSB-first
@@ -942,7 +962,8 @@ bool RciClient::RequestMessagePrintCount(uint32_t& outCount,std::string& outMsgN
         ((uint32_t)p[2] << 16)|
         ((uint32_t)p[3] << 24);
 
-	outMsgName.assign((const char*)(p + 4), 16); //Trích xuất msgName (16 bytes) và lưu vào outMsgName, sau đó cắt bỏ phần sau null nếu có để lấy tên gốc
+    const size_t nameLen = (std::min)((size_t)16, body.size() - dataOffset - 4);   // [R59] 0 khi máy không trả tên
+	outMsgName.assign((const char*)(p + 4), nameLen); //Trích xuất msgName (tối đa 16 bytes), sau đó cắt bỏ phần sau null nếu có để lấy tên gốc
     size_t z = outMsgName.find('\0'); //
 	if (z != std::string::npos) outMsgName.resize(z); // nếu tìm thấy null terminator trong msgName thì cắt chuỗi tại vị trí đó để loại bỏ phần padding null và lấy tên gốc
 
@@ -989,6 +1010,8 @@ bool RciClient::RequestPrinterSerial(std::string& outSerial, int timeoutMs) {
  * [2026-11-22 R44] 97D (0x61) + 'M'. Reply data = [số bản tin] + header 41 byte mỗi bản tin
  * (size 2, rasters 2, EHT 1, width 2, delay 2, TÊN 16, raster name 16). Manual không ghi rõ độ dài trường đếm
  * nên đọc linh hoạt: đếm 1 byte, hoặc 2 byte, hoặc không có trường đếm (suy ra từ độ dài dữ liệu).
+ * [2026-12-12 R59] Máy thật: 'M' (lặp lại loại thư mục) + số bản tin 2 byte LSB + n x 41
+ *   (trace: 3 byte = 0 bản tin, 44 byte = 1, 946 byte = 23) -> kiểm tra bố cục này TRƯỚC.
  */
 bool RciClient::RequestMessageList(std::vector<std::string>& outNames, int timeoutMs, bool* printingBusy) {
     outNames.clear();
@@ -1006,7 +1029,8 @@ bool RciClient::RequestMessageList(std::vector<std::string>& outNames, int timeo
     const size_t kHdr = 41;
     size_t off = 0;
     if (d.empty()) return true;                                           // không có bản tin
-    if (d.size() == 1 + (size_t)d[0] * kHdr) off = 1;                     // đếm 1 byte
+    if (d.size() >= 3 && d[0] == 'M' && d.size() == 3 + (size_t)(d[1] | (d[2] << 8)) * kHdr) off = 3;   // [R59] máy thật
+    else if (d.size() == 1 + (size_t)d[0] * kHdr) off = 1;                // đếm 1 byte
     else if (d.size() >= 2 && d.size() == 2 + (size_t)(d[0] | (d[1] << 8)) * kHdr) off = 2;   // đếm 2 byte
     else if (d.size() % kHdr == 0) off = 0;                               // không có trường đếm
     else { Log(L"❌ 97D: độ dài dữ liệu " + std::to_wstring(d.size()) + L" byte không khớp bố cục header 41 byte", 2); return false; }
@@ -1017,6 +1041,28 @@ bool RciClient::RequestMessageList(std::vector<std::string>& outNames, int timeo
         for (size_t k = 0; k < n; ++k) if (d[p + 9 + k] < 0x20 || d[p + 9 + k] > 0x7E) ascii = false;
         if (ascii) outNames.emplace_back((const char*)&d[p + 9], n);
     }
+    return true;
+}
+
+/* Function: RequestEnhancedErrors(mask1, mask2, timeoutMs, unsupported)
+ * [2026-12-13 R60] 174D (0xAE), không có dữ liệu gửi. Reply data = Error Mask 1 (4, LSB) + Error Mask 2 (4, LSB).
+ * MP65969-7 Table 2-12: mask 1 bit 24/25 = không tìm thấy hộp mực/dung môi (3.73/3.74), 26-29 hộp không hợp lệ/hết hạn...
+ */
+bool RciClient::RequestEnhancedErrors(uint32_t& mask1, uint32_t& mask2, int timeoutMs, bool* unsupported) {
+    mask1 = mask2 = 0;
+    if (unsupported) *unsupported = false;
+    std::vector<uint8_t> reply;
+    if (!SendFrame(BuildFrame(0xAE, {}), reply, timeoutMs)) return false;
+    ParsedReply pr = ParseReplyAndVerify(reply, [](const std::vector<uint8_t>& v) { return RciClient::ComputeChecksum(v); });
+    if (!pr.ok || pr.cmdid != 0xAE) return false;
+    if (!pr.ack) {
+        if (pr.c_status == 0x11 && unsupported) *unsupported = true;   // 17 Invalid command: máy không có lệnh này
+        return false;
+    }
+    if (pr.data.size() < 8) return false;
+    const auto& d = pr.data;
+    mask1 = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16) | ((uint32_t)d[3] << 24);
+    mask2 = (uint32_t)d[4] | ((uint32_t)d[5] << 8) | ((uint32_t)d[6] << 16) | ((uint32_t)d[7] << 24);
     return true;
 }
 

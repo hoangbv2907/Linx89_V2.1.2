@@ -64,7 +64,7 @@ static bool SawConnSince(size_t mark, bool v) { for (size_t i = mark; i < g.conn
 static int CountLogSince(size_t mark, const std::wstring& sub) {
     int n = 0; for (size_t i = mark; i < g.logs.size(); ++i) if (g.logs[i].text.find(sub) != std::wstring::npos) ++n; return n;
 }
-static int CountLevelSince(size_t mark, int level) { int n = 0; for (size_t i = mark; i < g.logs.size(); ++i) if (g.logs[i].level == level) ++n; return n; }
+static int CountLevelSince(size_t mark, int level) { int n = 0; for (size_t i = mark; i < g.logs.size(); ++i) if ((g.logs[i].level & 0x0F) == level) ++n; return n; }   // [R61] bỏ cờ kLogTech
 static int Printed() { return g.states.empty() ? -1 : (int)g.states.back().printedCount; }
 
 // ---------------- chèn lỗi vào máy in giả ----------------
@@ -166,10 +166,9 @@ int main() {
             if (cmd == 0x8D && inj.zeroCount8D > 0) { inj.zeroCount8D--; zero = true; }
         }
         if (zero) {
-            std::string nm = sim.With([](LinxSim& s) { return s.knownMessage; });
-            nm.resize(16, '\0');
+            std::string nm = sim.With([](LinxSim& s) { return s.countReplyHasName ? s.knownMessage : std::string(); });
             Bytes dd{ 0, 0, 0, 0 };
-            dd.insert(dd.end(), nm.begin(), nm.end());
+            if (!nm.empty()) { nm.resize(16, '\0'); dd.insert(dd.end(), nm.begin(), nm.end()); }   // [R59] máy thật: chỉ 4 byte
             Reply r; r.wire = MakeReply(true, 0, 0, cmd, dd); r.delayMs = d;
             return r;
         }
@@ -283,10 +282,27 @@ int main() {
             S->With([](LinxSim& s) { s.knownMessage = "MSG2"; s.counter = 1000; return 0; });
             const int p = RunLine(10, 60, 4000);
             const bool done = CountLogSince(ml, L"đạt số lượng") > 0;
-            const bool warned = CountLogSince(ml, L"MSG2") > 0;
-            Report("D3b", "doi ban tin", done || !warned, F("in that %d / 10; bao 'da dat': %s; canh bao doi ban tin: %s; hien thi %d",
+            // [R59] may that khong tra ten ban tin (141D 4 byte) -> nhan biet qua bo dem thay doi bat thuong
+            const bool warned = CountLogSince(ml, L"MSG2") > 0 || CountLogSince(ml, L"thay đổi bất thường") > 0;
+            Report("D3b", "doi ban tin", done || !warned || p > 10, F("in that %d / 10; bao 'da dat': %s; canh bao doi ban tin: %s; hien thi %d",
                 p, done ? "CO" : "khong", warned ? "CO" : "khong", Printed()));
             StopAndSettle();
+        }
+        std::printf("[D3c] Nhu D3b nhung may CO tra ten ban tin trong 141D (kieu tai lieu)\n");
+        {
+            S->With([](LinxSim& s) { s.countReplyHasName = true; return 0; });
+            Prepare(10); StartJob(10);
+            for (int i = 0; i < 3; ++i) { S->Trigger(1); PumpFor(150); }
+            PumpFor(500);
+            const size_t ml = g.logs.size();
+            S->With([](LinxSim& s) { s.knownMessage = "MSG2"; s.counter = 1000; return 0; });
+            const int p = RunLine(10, 60, 4000);
+            const bool done = CountLogSince(ml, L"đạt số lượng") > 0;
+            const bool warned = CountLogSince(ml, L"MSG2") > 0;
+            Report("D3c", "doi ban tin (co ten)", done || !warned || p > 10, F("in that %d / 10; bao 'da dat': %s; canh bao ten MSG2: %s; hien thi %d",
+                p, done ? "CO" : "khong", warned ? "CO" : "khong", Printed()));
+            StopAndSettle();
+            S->With([](LinxSim& s) { s.countReplyHasName = false; return 0; });
         }
 
         // ===== D4: số in thừa bị che / bản in cuối không được tính =====
@@ -582,7 +598,7 @@ int main() {
     }
     std::printf("\n%d / %d kich ban tai hien duoc van de\n", rep, (int)g_res.size() - 1);
     // [R56] cac muc P1/P2 da sua: tai hien lai = loi hoi quy
-    const char* fixed[] = { "D1", "D1c", "D2", "D3a", "D3b", "D4a", "D4b", "D5", "D6a", "D6b", "D6c", "T1",
+    const char* fixed[] = { "D1", "D1c", "D2", "D3a", "D3b", "D3c", "D4a", "D4b", "D5", "D6a", "D6b", "D6c", "T1",
         "N1", "N2", "N4", "N4b", "N5", "N6" };   // [R57] N* da sua
     int regress = 0;
     for (auto& r : g_res) for (auto* f : fixed) if (r.id == f && r.reproduced) { ++regress; std::printf("HOI QUY: %s\n", f); }

@@ -7,6 +7,6 @@
 
 class LicenseDialog {
 public:
-    // Chuỗi mô tả thời gian còn lại, ví dụ "Đã dùng 12 / 6000 giờ. Còn 5987 giờ 20 phút." / "... ĐÃ HẾT HẠN."
+    // Chuỗi mô tả thời gian còn lại, ví dụ "Đã dùng 12 / 2000 giờ. Còn 1987 giờ 20 phút." / "... ĐÃ HẾT HẠN."
     static std::wstring Describe(const lic::Service& s);
 };

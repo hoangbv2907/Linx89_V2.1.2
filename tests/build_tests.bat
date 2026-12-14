@@ -27,6 +27,16 @@ cl %FLAGS% /Fe:AppControllerTests.exe AppControllerTests.cpp "%SRC%\src\controll
 
 cl %FLAGS% /Fe:ManualFlowTests.exe ManualFlowTests.cpp "%SRC%\src\controller\AppController.cpp" "%SRC%\src\rci\RciClient.cpp" "%SRC%\src\debug\RciTrace.cpp" "%SRC%\src\rci\RciWarnings.cpp" ws2_32.lib user32.lib gdi32.lib || exit /b 1
 
+rem [2026-12-13 R60] muc / dung moi / hop muc (174D), khoi dong jet khi muc thap
+cl %FLAGS% /Fe:FluidTests.exe FluidTests.cpp "%SRC%\src\controller\AppController.cpp" "%SRC%\src\rci\RciClient.cpp" "%SRC%\src\debug\RciTrace.cpp" "%SRC%\src\rci\RciWarnings.cpp" ws2_32.lib user32.lib gdi32.lib || exit /b 1
+rem [2026-12-13] dang in thi hop muc / dung moi bao het hoac bi thao
+cl %FLAGS% /Fe:FluidPrintTests.exe FluidPrintTests.cpp "%SRC%\src\controller\AppController.cpp" "%SRC%\src\rci\RciClient.cpp" "%SRC%\src\debug\RciTrace.cpp" "%SRC%\src\rci\RciWarnings.cpp" ws2_32.lib user32.lib gdi32.lib || exit /b 1
+rem [2026-12-14 R62] ban tin nhieu remote field (toi da 4)
+cl %FLAGS% /Fe:RemoteFieldsTests.exe RemoteFieldsTests.cpp "%SRC%\src\controller\AppController.cpp" "%SRC%\src\rci\RciClient.cpp" "%SRC%\src\debug\RciTrace.cpp" "%SRC%\src\rci\RciWarnings.cpp" ws2_32.lib user32.lib gdi32.lib || exit /b 1
+
+rem [2026-12-10] danh gia loi thuc te 97D tra 44 byte (chua sua ma nguon)
+cl %FLAGS% /Fe:Msg97DTests.exe Msg97DTests.cpp "%SRC%\src\controller\AppController.cpp" "%SRC%\src\rci\RciClient.cpp" "%SRC%\src\debug\RciTrace.cpp" "%SRC%\src\rci\RciWarnings.cpp" ws2_32.lib user32.lib gdi32.lib || exit /b 1
+
 cl %FLAGS% /Fe:RiskTests.exe RiskTests.cpp "%SRC%\src\controller\AppController.cpp" "%SRC%\src\rci\RciClient.cpp" "%SRC%\src\debug\RciTrace.cpp" "%SRC%\src\rci\RciWarnings.cpp" ws2_32.lib user32.lib gdi32.lib || exit /b 1
 
 set RC=0
@@ -52,6 +62,14 @@ echo ===== AppControllerTests (can cong 127.0.0.1:29043 trong) =====
 "%~dp0AppControllerTests.exe" || set RC=1
 echo ===== ManualFlowTests (test case theo manual, xem TEST_CASES.md) =====
 "%~dp0ManualFlowTests.exe" || set RC=1
+echo ===== FluidTests (muc / dung moi / hop muc) =====
+"%~dp0FluidTests.exe" || set RC=1
+echo ===== FluidPrintTests (dang in: het / thao hop muc, dung moi) =====
+"%~dp0FluidPrintTests.exe" || set RC=1
+echo ===== RemoteFieldsTests (ban tin nhieu truong) =====
+"%~dp0RemoteFieldsTests.exe" || set RC=1
+echo ===== Msg97DTests (danh gia 97D 44 byte) =====
+"%~dp0Msg97DTests.exe" || set RC=1
 echo ===== RiskTests (tai hien rui ro, xem RISK_ASSESSMENT.md) =====
 "%~dp0RiskTests.exe" || set RC=1
 exit /b %RC%

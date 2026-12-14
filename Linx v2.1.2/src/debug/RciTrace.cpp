@@ -104,6 +104,7 @@ std::wstring RciTrace::CommandName(uint8_t c) {
     case 0x98: return L"Request Serial Number (152D)";
     case 0x9D: return L"Request Remote Field Data (157D)";
     case 0x9E: return L"Download Remote Field Data (158D)";
+    case 0xAE: return L"Enhanced Error Request (174D)";   // [2026-12-13 R60]
     case 0xFF: return L"";
     default:   return L"Lệnh " + HexByte(c) + L"H";
     }

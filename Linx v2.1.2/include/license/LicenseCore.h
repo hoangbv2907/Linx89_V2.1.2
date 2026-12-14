@@ -1,7 +1,9 @@
 /*
 [2026-11-22 R42] Giới hạn thời gian sử dụng + mã gia hạn.
 
-- Hạn mức ban đầu kBaseHours (6000) giờ CHƯƠNG TRÌNH CHẠY (cộng dồn, đồng hồ đơn điệu - chỉnh đồng hồ hệ thống không ảnh hưởng).
+- Hạn mức ban đầu kBaseHours (2000) giờ CHƯƠNG TRÌNH CHẠY (chỉ đếm khi phần mềm chạy, đồng hồ đơn điệu - chỉnh đồng hồ hệ thống không ảnh hưởng).
+  [2026-12-14 R63] 2000 giờ chỉ áp dụng cho máy cài mới; máy đã cài giữ hạn mức đã lưu.
+- [R63] Mã gia hạn ĐẶT LẠI thời hạn (không cộng dồn): sau khi nhập, còn đúng số giờ của mã; giờ còn dư trước đó bị bỏ.
 - Hết hạn: khoá các thao tác điều khiển in (vẫn kết nối được để đọc mã máy in, vẫn xem nhật ký, vẫn nhập mã).
 - Mã gia hạn: ECDSA P-256 ký trên {hours, seq, hash(mã máy tính), hash(serial máy in)}. Phần mềm chỉ chứa KHOÁ CÔNG KHAI
   nên không thể tự sinh mã; khoá riêng nằm ở công cụ LicenseKeygen do nhà cung cấp giữ.
@@ -21,7 +23,7 @@ namespace lic {
 
 using Bytes = std::vector<uint8_t>;
 
-constexpr uint32_t kBaseHours = 6000;
+constexpr uint32_t kBaseHours = 2000;
 
 // Mã máy tính dạng "XXXX-XXXX-XXXX-XXXX" (từ MachineGuid của Windows).
 std::wstring MachineId();
@@ -66,7 +68,8 @@ public:
     bool Tampered() const;             // dữ liệu bị sửa / sao chép từ máy khác
     std::string BoundSerial() const;   // serial máy in của mã gia hạn gần nhất
 
-    CodeResult Activate(const std::string& code, const std::string& printerSerial, uint32_t* addedHours = nullptr);
+    // [R63] Mã hợp lệ: đặt lại bộ đếm = 0, hạn mức = số giờ của mã (không cộng dồn). grantedHours = số giờ của mã.
+    CodeResult Activate(const std::string& code, const std::string& printerSerial, uint32_t* grantedHours = nullptr);
     const std::wstring& Machine() const { return machineId_; }
 
 private:

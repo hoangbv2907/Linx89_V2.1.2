@@ -50,7 +50,7 @@ public:
     static std::vector<Entry> LoadDay(const std::wstring& day);  // đọc lại file của một ngày
 
     // Tiện ích (dùng cả trong unit test)
-    static bool IsPollCommand(uint8_t cmd) { return cmd == 0x14 || cmd == 0x8D; }
+    static bool IsPollCommand(uint8_t cmd) { return cmd == 0x14 || cmd == 0x8D || cmd == 0xAE; }   // [R60] + 174D hỏi định kỳ
     static std::wstring CommandName(uint8_t cmd);
     static std::wstring Hex(const std::vector<uint8_t>& b);
     static std::wstring DescribeReply(const std::vector<uint8_t>& rx);   // "ACK P=00 C=00" / "NAK ... (mã lỗi)"

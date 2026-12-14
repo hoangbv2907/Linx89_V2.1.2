@@ -34,6 +34,8 @@ public:
     // ================== Log / Messaging ==================
     // Append 1 dòng log vào MessageLogger. level dùng để tô màu/biểu tượng (info/warn/error...)
     void AddMessage(const std::wstring& text, int level);
+    // [2026-12-14 R61] Bật Debug RCI -> hiện cả thông tin kỹ thuật (kLogTech) trên ô nhật ký; chỉ áp dụng cho dòng MỚI.
+    void SetShowTechnical(bool on) { showTech_ = on; }
 
     // Xóa toàn bộ log trong MessageLogger.
     void ClearMessages();
@@ -88,8 +90,12 @@ public:
     // Lấy IP từ edit box (hIpAddress_).
     std::wstring GetIPAddress() const;
 
-    // Lấy nội dung từ edit box nội dung in (hInputValue_).
+    // [2026-12-14 R62] Nội dung in = giá trị các dòng nhập (mỗi remote field một dòng) nối bằng kFieldSep.
     std::wstring GetInputText() const;
+    // [R62] Dòng nhập idx vừa đổi (EN_CHANGE): cập nhật bộ đếm ký tự.
+    void OnFieldEditChanged(int idx);
+    // [R62] Lý do KHÔNG cho gửi dữ liệu / in theo danh sách trường đang hiển thị (rỗng = được).
+    std::wstring FieldInputProblem() const;
 
     // Lấy số lượng in từ edit box count (hCount_).
     int GetCountValue() const;
@@ -119,7 +125,15 @@ private:
 
     // Input controls
     HWND hIpAddress_ = nullptr;       // Edit IP address
-    HWND hInputValue_ = nullptr;      // Edit nội dung in
+    // [2026-12-14 R62] mỗi remote field một dòng: nhãn (tên + số ký tự), ô nhập, bộ đếm "6/20"
+    HWND hFieldLbl_[kMaxRemoteFields] = {}, hFieldEdit_[kMaxRemoteFields] = {}, hFieldCnt_[kMaxRemoteFields] = {};
+    std::vector<RemoteFieldSpec> uiFields_;      // danh sách trường đang hiển thị
+    bool uiFieldsKnown_ = false;
+    std::wstring uiFieldsKey_;                   // bản tin + danh sách trường đang hiển thị (để biết khi nào dựng lại)
+    std::map<std::wstring, std::vector<std::wstring>> savedFieldValues_;   // giá trị đã nhập theo từng bản tin (trong phiên)
+    int fieldRows_ = 1;                          // số dòng đang hiện (1..4)
+    void RebuildFieldRows(const PrinterState& state, const std::wstring& key);
+    std::vector<std::wstring> ReadFieldEdits() const;
     HWND hCount_ = nullptr;           // Edit số lượng in
 
     // Status / display controls
@@ -143,8 +157,8 @@ private:
     HWND hFieldInfo_ = nullptr;       // nhãn: remote field + kích thước + message
     HWND hWarnings_ = nullptr;        // ô cảnh báo của máy in (read-only)
     std::wstring lastWarningsText_;   // tránh SetWindowText thừa
+    bool showTech_ = false;           // [R61] hiện thông tin kỹ thuật trên ô nhật ký (theo Debug RCI)
     std::wstring lastFieldInfoText_;
-    int lastFieldMax_ = -1;
 
     // ================== Custom controls (C++ wrapper) ==================
     std::unique_ptr<ToggleSwitch> toggleSwitch_;    // Toggle custom (owner-draw)

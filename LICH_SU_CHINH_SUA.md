@@ -6,6 +6,11 @@ Phiên mới nhất ở trên cùng. Khi có phiên mới: thêm một mục "Ph
 
 | Phiên | Ngày | Mã | Chủ đề |
 |---|---|---|---|
+| 22 | 2026-12-14 | R63 | Bản quyền mặc định 2000 giờ, mã gia hạn đặt lại (không cộng dồn) |
+| 21 | 2026-12-14 | R62 | Bản tin nhiều remote field: 1–4 dòng nhập, một lệnh 158D |
+| 20 | 2026-12-14 | R61 | In bù in tiếp, màu cảnh báo/lỗi, nhật ký vận hành / kỹ thuật |
+| 19 | 2026-12-13 | R60 | Cảnh báo hộp mực/dung môi (174D), điều kiện khởi động jet |
+| 18 | 2026-12-10 → 13 | R59 | Đánh giá + sửa lỗi theo dữ liệu máy in thật (141D, 97D, kết nối, chờ jet) |
 | 17 | 2026-12-06 | — | Xuất hướng dẫn IP tĩnh sang Word (`HUONG_DAN_IP_TINH.docx`) |
 | 16 | 2026-12-06 | — | Thêm danh sách lệnh ping kiểm tra kết nối vào hướng dẫn IP tĩnh |
 | 15 | 2026-12-06 | — | Hướng dẫn đặt IP tĩnh cho máy chủ |
@@ -24,7 +29,71 @@ Phiên mới nhất ở trên cùng. Khi có phiên mới: thêm một mục "Ph
 | 2 | 2026-11-16 | R18–R32 | Độ tin cậy luồng worker, test với máy in giả, đóng gói |
 | 1 | 2026-11-13 | R01–R17 | Sửa theo tài liệu RCI, unit test khung truyền |
 
-Commit git: `3a62504` 2026-11-20 (khởi tạo) · `cb01307` 2026-11-22 · `62d8bf8` 2026-11-24 · `5fcbd89` 2026-11-24. Phiên 8–17 **chưa commit**.
+Commit git: `3a62504` 2026-11-20 (khởi tạo) · `cb01307` 2026-11-22 · `62d8bf8` 2026-11-24 · `5fcbd89` 2026-11-24. Phiên 8–22 **chưa commit**.
+
+---
+
+## Phiên 22 — 2026-12-14 — R63 bản quyền
+
+**Yêu cầu:** số giờ bản quyền không đếm theo thời gian thực từ lúc cài, không cộng dồn khi gia hạn; mặc định 2000 giờ. Xác nhận: chỉ đếm khi phần mềm chạy; mã gia hạn đặt lại; 2000 giờ chỉ cho máy cài mới.
+
+**Thay đổi (R63):** xem CHANGELOG lô 15.
+
+**Kiểm tra:** LicenseTests 56/0; build Release RC=0.
+
+---
+
+## Phiên 21 — 2026-12-14 — R62 bản tin nhiều remote field
+
+**Yêu cầu:** bản tin có nhiều remote field → mỗi trường một dòng nhập; tối đa 4 trường, số dòng theo bản tin đang chọn; trường trống gửi khoảng trắng.
+
+**Thay đổi (R62):** xem CHANGELOG lô 14. Giữ `remoteFieldName/remoteFieldMax` (= trường thứ nhất) và `UploadRemoteFieldData(tên, giá trị)` để tương thích.
+
+**Kiểm tra:** toàn bộ `build_tests.bat` đạt (TC-PRD-07: nay phần mềm tự chặn trước thay vì gửi rồi bị NAK 63; TC-MSG-04 khớp câu báo đã được người dùng sửa tay); RemoteFieldsTests 70; build Release không lỗi. Chưa kiểm chứng 158D nhiều cặp trên máy thật.
+
+---
+
+## Phiên 20 — 2026-12-14 — đánh giá chạy thử máy thật + R61
+
+**Chạy thử máy thật 14/12** (trace `14122026w.docx`): bộ đếm 141D TĂNG từ giá trị 140D vừa đặt (20→40, 25→50), tự dừng đúng 20 và 25 bản; 174D có hỗ trợ (8 byte); jet bật ~3 ph 17 s, tắt ~2 ph 47 s; bản tin tên có dấu ("Bản tin_1") bị NAK 36 vì 97D trả ký tự có dấu thành dấu cách. 174D mask1 bit 24/25 bật/tắt thất thường trong khi máy vẫn khởi động jet và in bình thường - chờ người dùng xác nhận (có thể R60 chặn Bật jet nhầm).
+
+**Yêu cầu:** (1) in bù không bắt SET lại, in tiếp từ số đã in, mở nút điều chỉnh khi jet tắt; (2) cảnh báo chữ vàng đậm, lỗi đỏ; (3) nhật ký chỉ hiện thông tin vận hành, thông tin khác chỉ khi bật Debug RCI (chỉ dòng mới); (4) máy tự tắt nguồn sau khi dừng jet - đã tra tài liệu (93D/94D Auto Power Down; KHÔNG dùng 95D trên 8900), người dùng chọn bỏ qua.
+
+**Thay đổi (R61):** xem CHANGELOG lô 13.
+
+**Kiểm tra:** toàn bộ `build_tests.bat` (TEST_PORT=29243) đạt sau khi cập nhật TC-MSG-04; FluidPrintTests 23 kiểm tra; build Release không lỗi.
+
+---
+
+## Phiên 19 — 2026-12-13 — R60 (mực / dung môi / hộp mực, khởi động jet)
+
+**Yêu cầu:** máy hết mực/dung môi nhưng phần mềm không đọc được; ngày 12/12 màn hình máy báo Scheduled Maintenance + không tìm thấy hộp mực + không tìm thấy hộp dung môi; kiểm tra tài liệu MP65969-7 (bản .docx người dùng gửi); máy không khởi động jet khi bình mực/dung môi không còn; **các cảnh báo 174D mask 1 bit 24–29 và mask 2 bit 0–1 làm máy không khởi động jet → phải đọc trước khi khởi động jet**.
+
+**Phát hiện:** 14H thật lúc đó chỉ có bit 6 (đúng = Scheduled Maintenance); thiếu hộp nằm ở lệnh 174D (Enhanced Error Request, Table 2-12). Tài liệu: nên kiểm tra bit 3/4 trước Start Jet; máy kiểm tra sau khi ACK và huỷ khởi động nếu thấp; C-STATUS 47/48 = Jet command Ink/Solvent low. Code cũ: không hỏi 174D, không kiểm tra trước khi khởi động jet, máy huỷ khởi động thì treo "Đang khởi động Jet..." tới hết thời gian chờ.
+
+**Thay đổi (R60):** xem CHANGELOG lô 12.
+
+**Kiểm tra:** toàn bộ `build_tests.bat` đạt (chạy với `TEST_PORT=29143` vì cổng 29043 đang có trình giả lập Python của người dùng); `FluidTests` 28 kiểm tra; build Release không cảnh báo. Lưu ý: TC-SEQ-03 có 1 lần FAIL rồi các lần sau đạt (nghi chập chờn do thời gian dưới ASan) — theo dõi thêm.
+
+**Cần kiểm chứng trên máy thật:** 174D trả lời đúng định dạng 8 byte; tháo hộp mực → bit 24 bật; bấm Bật jet → phần mềm không gửi 0F và báo lý do.
+
+---
+
+## Phiên 18 — 2026-12-10 → 13 — R59 (theo dữ liệu máy in thật)
+
+**Yêu cầu:** thử máy thật báo lỗi "97D độ dài 44 byte không khớp" và "không đọc được 141D"; đánh giá ảnh hưởng tới timer; viết test đánh giá (chưa sửa code); đánh giá `logs/` (rci_trace 07/12, 12/12, events); sửa lần lượt các mục, **giữ mục 6 (thử in thật) chờ kiểm chứng**.
+
+**Phát hiện từ hex thật:**
+- 97D = `'M'` + số bản tin 2 byte + n × 41 (3 / 44 / 946 byte) — code cũ không đọc được cả 3.
+- 141D (tên toàn 0) chỉ trả 4 byte bộ đếm, không có tên → code cũ luôn lỗi → **nút IN bị chặn** (trace không có 11H).
+- 192.168.0.1 nhận TCP nhưng không trả lời RCI → phần mềm treo ~8,5 s mỗi vòng và tự kết nối lại vô hạn.
+- Jet khởi động 4,5–5,3 phút > thời gian chờ 5 phút. Máy trả lời 0–13 ms (97D 946 byte: 5–323 ms).
+
+**Thay đổi (R59):** đọc 141D ≥ 4 byte; nhận biết đổi bản tin qua bộ đếm bất thường; đọc 97D theo định dạng thật, chờ 1000 ms; chỉ coi là kết nối khi 14H trả lời; chờ jet 10 phút; LinxSim + test theo định dạng thật (`Msg97DTests` 72 kiểm tra với khung hex thật, RiskTests D3c). Chi tiết: CHANGELOG lô 11.
+
+**Kiểm tra:** toàn bộ `build_tests.bat` đạt (RiskTests: 0 mục đã sửa bị tái hiện, 26 kịch bản); build Release không cảnh báo.
+
+**Còn chờ (mục 6):** in thật trên máy để xác nhận bộ đếm tăng khi in, tự dừng khi đủ, in tiếp sau DỪNG.
 
 ---
 

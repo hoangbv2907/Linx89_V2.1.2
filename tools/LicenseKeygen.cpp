@@ -32,8 +32,25 @@ static bool ReadBin(const std::string& path, lic::Bytes& b) {
     return !b.empty();
 }
 
+// [2026-12-14 R63] Bấm đúp (không tham số, cửa sổ console riêng) -> in hướng dẫn và CHỜ Enter thay vì chớp rồi tắt.
+static int Usage(int rc) {
+    std::printf(
+        "LicenseKeygen - cong cu dong lenh cua nha cung cap\n"
+        "  LicenseKeygen init  <thu_muc>\n"
+        "  LicenseKeygen gen   <private.key> <ma_may> <serial_may_in> <so_gio> <seq>\n"
+        "  LicenseKeygen check <public.key>  <ma> <ma_may> <serial_may_in>\n"
+        "  LicenseKeygen machine\n"
+        "Ma gia han DAT LAI thoi han (khong cong don). Dung LicenseKeygenGui.exe neu muon cua so.\n");
+    DWORD ids[2];
+    if (GetConsoleProcessList(ids, 2) <= 1) {          // console chỉ của riêng chương trình = được mở bằng bấm đúp
+        std::printf("\nNhan Enter de dong...");
+        (void)std::getchar();
+    }
+    return rc;
+}
+
 int main(int argc, char** argv) {
-    if (argc < 2) { std::printf("Cach dung: xem dau file LicenseKeygen.cpp\n"); return 2; }
+    if (argc < 2) return Usage(2);
     const std::string cmd = argv[1];
     if (cmd == "machine") {
         std::wprintf(L"%ls\n", lic::MachineId().c_str());
@@ -74,10 +91,10 @@ int main(int argc, char** argv) {
         const lic::CodeResult r = lic::VerifyCode(pu, argv[3], W(argv[4]), argv[5], info);
         const char* names[] = { "HOP LE", "SAI DINH DANG", "SAI CHU KY", "SAI MA MAY", "SAI MA MAY IN", "DA DUNG", "THIEU SERIAL" };
         std::printf("%s", names[(int)r]);
-        if (r == lic::CodeResult::Ok) std::printf(" (+%u gio, seq %u)", info.hours, info.seq);
+        if (r == lic::CodeResult::Ok) std::printf(" (%u gio, seq %u)", info.hours, info.seq);
         std::printf("\n");
         return r == lic::CodeResult::Ok ? 0 : 1;
     }
-    std::printf("Sai tham so. Xem dau file LicenseKeygen.cpp\n");
-    return 2;
+    std::printf("Sai tham so.\n");
+    return Usage(2);
 }

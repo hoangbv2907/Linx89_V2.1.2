@@ -22,6 +22,7 @@ dùng để khai báo:
 #define IDC_BTN_SETTINGS 1013   // [2026-11-22 R43] biểu tượng Cài đặt (gộp Kết nối / Nhật ký / Bản quyền / Giới thiệu)
 #define IDC_MSG_COMBO    1014   // [2026-11-22 R44] ô chọn bản tin
 #define IDC_BTN_MSGREFRESH 1015 // [2026-11-22 R44] làm mới danh sách bản tin
+#define IDC_FIELD_EDIT0  1020   // [2026-12-14 R62] ô nhập remote field 1..4: 1020..1023 (EN_CHANGE -> bộ đếm ký tự)
 // Custom messages for thread-safe UI updates
 #define WM_APP_LOG             (WM_APP + 1)
 #define WM_APP_PRINTER_UPDATE  (WM_APP + 2) 

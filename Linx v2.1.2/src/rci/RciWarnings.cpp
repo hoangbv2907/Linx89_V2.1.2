@@ -213,8 +213,10 @@ std::vector<std::wstring> DecodeWarningMask(uint32_t mask) {
     add_if(0, L"No Time of Flight");   
     add_if(1, L"Shutdown Incomplete");
     add_if(2, L"Over Speed (Print Trigger)");
-    add_if(3, L"Ink Low");
-    add_if(4, L"Solvent Low");
+    // [2026-12-13 R60] MP65969-7 Table 3-3: 8800/8900 báo bit 3/4 là "Ink/Solvent Cartridge Empty" (3.78).
+    // Bit này bật trước khi khởi động jet -> máy KHÔNG khởi động jet (MP65969-7 "Ink Low"/"Solvent Low").
+    add_if(3, L"Ink Low (8800/8900: Ink Cartridge Empty)");
+    add_if(4, L"Solvent Low (8800/8900: Solvent Cartridge Empty)");
     add_if(5, L"Over Speed (No Remote Data)");
     add_if(6, L"Printer Requires Scheduled Maintenance");
     add_if(7, L"Printhead Cover Off");
@@ -263,6 +265,106 @@ std::vector<std::wstring> BuildActiveWarnings(uint8_t pStatus, uint8_t jetState,
         if ((errorMask & (1u << b)) && !(known & (1u << b)))
             out.push_back(L"Cảnh báo: bit " + std::to_wstring(b) + L" (chưa đặt tên)");
     return out;
+}
+
+// [2026-12-13 R60] Enhanced Error Request (174D / AEH) - MP65969-7 Table 2-12 (chỉ 8800/8900, Linx 10).
+// "Không tìm thấy hộp mực/dung môi" CHỈ có ở đây: lệnh 14H không báo (trace 12/12: màn hình máy báo thiếu hộp, 14H mask chỉ 0x40).
+std::vector<std::wstring> DecodeEnhancedErrors(uint32_t m1, uint32_t m2) {
+    std::vector<std::wstring> out;
+    struct B { int mask; int bit; const wchar_t* text; };
+    static const B kBits[] = {
+        { 1, 0, L"Restart In Progress (3.24)" },
+        { 1, 1, L"Service Module Removed (3.41)" },
+        { 1, 2, L"Service Module Requires Commissioning (3.42)" },
+        { 1, 3, L"Solvent Tank Needs Commissioning (3.75)" },
+        { 1, 4, L"Service Module Replacement Due Within One Month (3.45)" },
+        { 1, 5, L"Pump Pressure Failure (3.46)" },
+        { 1, 6, L"Pump RPM Failure (3.47)" },
+        { 1, 7, L"Pump RPM Limit Reached (3.48)" },
+        { 1, 8, L"Pump Current Limit Exceeded (3.49)" },
+        { 1, 9, L"Valve Supply (3.50)" },
+        { 1, 10, L"Pump Oscillating (3.51)" },
+        { 1, 11, L"Pump Power Limit Reached (3.52)" },
+        { 1, 14, L"Printhead Over Temperature (3.56)" },
+        { 1, 15, L"EHT Trip (3.57)" },
+        { 1, 16, L"Internal Spillage (3.58)" },
+        { 1, 17, L"Low Battery (3.59)" },
+        { 1, 18, L"Reset System Clock (3.60)" },
+        { 1, 19, L"Reverted To System Settings From Last Successful Powerdown (3.65)" },
+        { 1, 20, L"System Settings Not Found, Reverted To Defaults (3.66)" },
+        { 1, 21, L"Field Truncation (3.68)" },
+        { 1, 22, L"Remote Field Not Found (3.69)" },
+        { 1, 23, L"Jet Start Failure - Do Not Switch Off! (3.71)" },
+        { 1, 24, L"Không tìm thấy hộp mực - Ink Cartridge Not Found (3.73)" },
+        { 1, 25, L"Không tìm thấy hộp dung môi - Solvent Cartridge Not Found (3.74)" },
+        { 1, 26, L"Hộp mực không hợp lệ - Invalid Ink Cartridge (3.79)" },
+        { 1, 27, L"Hộp dung môi không hợp lệ - Invalid Solvent Cartridge (3.80)" },
+        { 1, 28, L"Hộp mực hết hạn - Ink Cartridge Expired (3.81)" },
+        { 1, 29, L"Hộp dung môi hết hạn - Solvent Cartridge Expired (3.82)" },
+        { 2, 0, L"Sai loại mực - Wrong Ink Type (3.83)" },
+        { 2, 1, L"Sai loại dung môi - Wrong Solvent Type (3.84)" },
+        { 2, 2, L"Easi-Change Service Key Not Found (3.85)" },
+        { 2, 3, L"Invalid Easi-Change Service Key (3.86)" },
+        { 2, 4, L"Easi-Change Service Key Already (3.87)" },
+        { 2, 5, L"Daylight Saving Time Started (3.89)" },
+        { 2, 6, L"Daylight Saving Time Ended (3.90)" },
+        { 2, 7, L"Over Speed (Line Sensor) (3.91)" },
+        { 2, 8, L"Under Speed (Line Sensor) (3.92)" },
+        { 2, 9, L"Line Sensor Missing (3.93)" },
+        { 2, 10, L"Line Object Error (Line Sensor) (3.94)" },
+        { 2, 11, L"Service Module Replacement Recommended (3.95)" },
+        { 2, 12, L"Air Filter Cleaning Recommended (3.96)" },
+        { 2, 13, L"Over Speed (Delay-Update Missed) (3.97)" },
+        { 2, 14, L"Over Speed (Delay-Update Late) (3.98)" },
+        { 2, 15, L"Check Custom Date Format (3.99)" },
+    };
+    uint32_t known1 = 0, known2 = 0;
+    for (const auto& b : kBits) {
+        const uint32_t m = (b.mask == 1) ? m1 : m2;
+        if (b.mask == 1) known1 |= (1u << b.bit); else known2 |= (1u << b.bit);
+        if (m & (1u << b.bit)) out.emplace_back(b.text);
+    }
+    known1 |= (1u << 31);   // bit 31 mask 1 = "có cảnh báo trong mask 2" (không phải cảnh báo riêng)
+    for (int b = 0; b < 32; ++b) {
+        if ((m1 & (1u << b)) && !(known1 & (1u << b))) out.push_back(L"Enhanced mask 1 bit " + std::to_wstring(b));
+        if ((m2 & (1u << b)) && !(known2 & (1u << b))) out.push_back(L"Enhanced mask 2 bit " + std::to_wstring(b));
+    }
+    return out;
+}
+
+// [2026-12-13 R60] MP65969-7 (Start Jet 15D): nên kiểm tra mức mực/dung môi (bit 3/4 của error mask) TRƯỚC khi gửi
+// Start Jet; máy chỉ kiểm tra SAU khi đã ACK lệnh và nếu thấp thì huỷ khởi động (jet không chạy, không báo lỗi riêng).
+std::wstring CheckJetStartBlockers(uint8_t pStatus, uint8_t jetState, uint32_t errorMask) {
+    const bool ink = (errorMask & (1u << 3)) != 0, solvent = (errorMask & (1u << 4)) != 0;
+    if (ink && solvent) return L"Mực và dung môi đều thấp/hết (Ink Low + Solvent Low) - máy sẽ không khởi động jet. Châm mực, dung môi / lắp hộp mới";
+    if (ink) return L"Mực thấp/hết (Ink Low - 8900: Ink Cartridge Empty) - máy sẽ không khởi động jet. Châm mực / lắp hộp mực mới";
+    if (solvent) return L"Dung môi thấp/hết (Solvent Low - 8900: Solvent Cartridge Empty) - máy sẽ không khởi động jet. Châm dung môi / lắp hộp dung môi mới";
+    if (pStatus == 7) return L"Bình mực đã hết (Ink Tank Empty) - không khởi động được jet";
+    if (pStatus == 10) return L"Bình dung môi đã hết (Solvent Tank Empty) - không khởi động được jet";
+    if (pStatus != 0) return L"Máy còn lỗi chưa xoá: " + DecodePStatus(pStatus) + L" (P-STATUS " + std::to_wstring((int)pStatus) + L") - không khởi động được jet";
+    if (jetState == 0x04) return L"Jet đang ở trạng thái lỗi (Fault) - xoá lỗi trên máy trước khi khởi động jet";
+    return L"";
+}
+
+// [2026-12-13 R60] Cảnh báo 174D làm máy KHÔNG khởi động jet (xác nhận trên máy thật): mask 1 bit 24-29
+// (không tìm thấy / không hợp lệ / hết hạn hộp mực - dung môi), mask 2 bit 0-1 (sai loại mực / dung môi).
+std::wstring CheckJetStartEnhancedBlockers(uint32_t mask1, uint32_t mask2) {
+    const uint32_t b1 = mask1 & kJetStartBlockEnh1, b2 = mask2 & kJetStartBlockEnh2;
+    if (!b1 && !b2) return L"";
+    return JoinList(DecodeEnhancedErrors(b1, b2), L", ") + L" - máy sẽ không khởi động jet. Kiểm tra / lắp đúng hộp mực, hộp dung môi";
+}
+
+// [2026-12-13 R60] Lý do máy TỪ CHỐI lệnh Start Jet (NAK, MP65969-7 C-STATUS 47-52) - tiếng Việt cho người vận hành.
+std::wstring DescribeJetStartNak(uint8_t c) {
+    switch (c) {
+    case 0x2F: return L"máy báo mực thấp/hết (C-STATUS 47 Ink low) - châm mực / lắp hộp mực";
+    case 0x30: return L"máy báo dung môi thấp/hết (C-STATUS 48 Solvent low) - châm dung môi / lắp hộp dung môi";
+    case 0x31: return L"máy đang có lỗi (C-STATUS 49 Print fail) - xem lỗi trên màn hình máy";
+    case 0x33: return L"không đo được pha (C-STATUS 51 Phase)";
+    case 0x34: return L"không đo được time of flight (C-STATUS 52 Time of flight)";
+    case 0x13: return L"jet đang chạy hoặc đang khởi động (C-STATUS 19 Jet not idle)";
+    default:   return DecodeCStatus(c) + L" (C-STATUS " + std::to_wstring((int)c) + L")";
+    }
 }
 
 std::wstring CheckPrintBlockers(uint8_t pStatus, uint8_t jetState, uint32_t errorMask) {

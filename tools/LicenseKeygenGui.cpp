@@ -168,7 +168,7 @@ void OnGenerate() {
     SaveLastSeq((unsigned)seq);
     SetWindowTextW(GetDlgItem(g_wnd, IDC_SEQ), std::to_wstring(seq + 1).c_str());
     CopyText(std::wstring(code.begin(), code.end()));
-    SetStatus(L"Đã tạo mã (+" + std::to_wstring(hours) + L" giờ, seq " + std::to_wstring(seq) + L"), kiểm tra hợp lệ, đã sao chép vào clipboard và ghi vào issued_codes.csv.");
+    SetStatus(L"Đã tạo mã (" + std::to_wstring(hours) + L" giờ kể từ lúc khách nhập mã, seq " + std::to_wstring(seq) + L"), kiểm tra hợp lệ, đã sao chép vào clipboard và ghi vào issued_codes.csv.");
 }
 
 HWND Mk(const wchar_t* cls, const wchar_t* text, DWORD style, int x, int y, int w, int h, int id, DWORD ex = 0) {
@@ -238,8 +238,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     Mk(L"STATIC", L"Serial máy in:", 0, 305, 152, 120, 18, 0);
     Mk(L"EDIT", L"", WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL | ES_UPPERCASE, 305, 172, 280, 24, IDC_SERIAL);
 
-    Mk(L"STATIC", L"Số giờ cấp thêm:", 0, 15, 208, 140, 18, 0);
-    Mk(L"EDIT", L"6000", WS_BORDER | WS_TABSTOP | ES_NUMBER, 15, 228, 130, 24, IDC_HOURS);
+    // [2026-12-14 R63] mã gia hạn ĐẶT LẠI thời hạn (không cộng dồn); mặc định 2000 giờ
+    Mk(L"STATIC", L"Số giờ (đặt lại thời hạn):", 0, 15, 208, 155, 18, 0);
+    Mk(L"EDIT", L"2000", WS_BORDER | WS_TABSTOP | ES_NUMBER, 15, 228, 130, 24, IDC_HOURS);
     Mk(L"STATIC", L"Số thứ tự mã (seq, tự tăng, không được trùng):", 0, 175, 208, 360, 18, 0);
     Mk(L"EDIT", std::to_wstring(LoadNextSeq()).c_str(), WS_BORDER | WS_TABSTOP | ES_NUMBER, 175, 228, 130, 24, IDC_SEQ);
 

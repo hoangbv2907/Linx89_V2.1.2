@@ -307,8 +307,14 @@ void Service::Load() {
     }
     else {
         // hợp nhất: lấy bản đã dùng nhiều nhất; hạn mức lớn nhất (chỉ tăng được bằng mã hợp lệ); hợp các mã đã dùng
+        // [R63] mã gia hạn đặt lại bộ đếm -> nếu hai nơi khác số mã đã dùng thì bản có NHIỀU mã hơn là bản mới hơn
         Data base = okF ? df : dr;
-        if (okF && okR) {
+        if (okF && okR && df.seqs.size() != dr.seqs.size()) {
+            base = (dr.seqs.size() > df.seqs.size()) ? dr : df;
+            base.seqs.insert(df.seqs.begin(), df.seqs.end());
+            base.seqs.insert(dr.seqs.begin(), dr.seqs.end());
+        }
+        else if (okF && okR) {
             base = (dr.usedSec > df.usedSec) ? dr : df;
             base.limitHours = (std::max)(df.limitHours, dr.limitHours);
             base.seqs.insert(df.seqs.begin(), df.seqs.end());
@@ -380,10 +386,10 @@ CodeResult Service::Activate(const std::string& code, const std::string& printer
     const CodeResult r = VerifyCode(pub_, code, machineId_, printerSerial, info);
     if (r != CodeResult::Ok) return r;
     if (data_.seqs.count(info.seq)) return CodeResult::AlreadyUsed;
-    // khi dữ liệu từng bị sửa: tính lại từ hạn mức gốc để mã mới thật sự mở khoá
-    if (tampered_) { data_.usedSec = (uint64_t)data_.limitHours * 3600ull; tampered_ = false; }
-    uint64_t lim = (uint64_t)data_.limitHours + info.hours;
-    data_.limitHours = (uint32_t)(std::min)(lim, (uint64_t)4000000ull);
+    // [R63] đặt lại (không cộng dồn): còn đúng số giờ của mã, tính từ lúc nhập; cũng xoá trạng thái "bị sửa"
+    tampered_ = false;
+    data_.usedSec = 0;
+    data_.limitHours = (std::min)(info.hours, (uint32_t)4000000u);
     data_.seqs.insert(info.seq);
     data_.boundSerial = NormalizeSerial(printerSerial);
     if (added) *added = info.hours;

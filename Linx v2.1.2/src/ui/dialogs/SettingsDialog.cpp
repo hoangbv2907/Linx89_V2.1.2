@@ -110,7 +110,7 @@ void OnActivate(HWND hwnd, State* st) {
     RefreshLicenseInfo(st);
     RefreshAbout(st);
     SetWindowTextW(st->hCode, L"");
-    const std::wstring ok = L"Đã gia hạn thêm " + std::to_wstring(added) + L" giờ. " + LicenseDialog::Describe(*c->license);
+    const std::wstring ok = L"Đã đặt lại thời hạn sử dụng: " + std::to_wstring(added) + L" giờ kể từ bây giờ. " + LicenseDialog::Describe(*c->license);
     if (c->log) c->log(L"✅ Gia hạn thành công", 4);
     MessageBoxW(hwnd, ok.c_str(), L"Gia hạn", MB_ICONINFORMATION);
 }

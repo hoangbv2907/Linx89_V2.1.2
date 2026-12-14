@@ -109,7 +109,7 @@ public:
     PrinterStatus RequestStatusEx();
 
     // Jet control
-    bool StartJet();
+    bool StartJet(uint8_t* nakCStatus = nullptr);   // [R60] NAK -> trả C-STATUS (47 Ink low, 48 Solvent low...)
     bool StopJet();
 
     // Print control
@@ -126,6 +126,8 @@ public:
     bool SendRemoteFieldDataByName(const std::string& fieldName,
         const std::string& valueUtf8,
         int timeoutMs = 3000);
+    // [2026-12-14 R62] 158D gửi nhiều trường (tên, giá trị UTF-8 đã đệm đủ độ dài) trong một lệnh.
+    bool SendRemoteFieldsByName(const std::vector<std::pair<std::string, std::string>>& fields, int timeoutMs = 3000);
 
     // [2026-11-13 R08] Request Remote Field Data (157D / 0x9D): liệt kê field + số ký tự tối đa.
     // Layout theo bảng trong tài liệu: [số field][ {marker, name[32], maxChars, autoLoad, reserved[2]} x n ].
@@ -137,6 +139,9 @@ public:
     // [2026-11-22 R44] Request Data Directory (97D / 0x61) loại 'M': danh sách bản tin trên máy (header 41 byte, tên ở byte 10..25).
     // Manual: lệnh KHÔNG hợp lệ khi đang in -> máy NAK 20 (Print not idle): khi đó *printingBusy = true và trả false.
     bool RequestMessageList(std::vector<std::string>& outNames, int timeoutMs = 3000, bool* printingBusy = nullptr);
+    // [2026-12-13 R60] Enhanced Error Request (174D / AEH): 2 mask 32 bit (thiếu hộp mực/dung môi...). Chỉ 8800/8900/Linx 10;
+    // máy không hỗ trợ -> NAK 17 (Invalid command): *unsupported = true.
+    bool RequestEnhancedErrors(uint32_t& mask1, uint32_t& mask2, int timeoutMs = 500, bool* unsupported = nullptr);
 
     // Request message print count (RCI 0x8D):
     // outCount: số lượng đã in (hoặc target/printed tuỳ manual)

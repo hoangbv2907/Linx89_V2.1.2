@@ -101,6 +101,10 @@ LRESULT WindowManager::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (HIWORD(wParam) == CBN_SELCHANGE) OnMessageSelected();
             return 0;
         }
+        if (id >= IDC_FIELD_EDIT0 && id < IDC_FIELD_EDIT0 + kMaxRemoteFields) {   // [2026-12-14 R62] ô nhập remote field
+            if (HIWORD(wParam) == EN_CHANGE && uiManager_) uiManager_->OnFieldEditChanged(id - IDC_FIELD_EDIT0);
+            return 0;
+        }
         HandleCommand(id);
         return 0;
     }
@@ -374,14 +378,14 @@ void WindowManager::OnToggleClicked() {
 
 void WindowManager::OnUploadClicked() {
     if (!appController_ || !uiManager_) return;  // kiểm tra AppController và UIManager tồn tại
-    std::wstring content = uiManager_->GetInputText();  // lấy nội dung từ UI
-    if (content.empty()) {
-        uiManager_->AddMessage(L"⚠️ Chưa có nội dung để tải lên", 1);
+    // [2026-12-14 R62] gửi MỌI trường của bản tin (mỗi dòng nhập một trường; trường trống = khoảng trắng).
+    // Bỏ tên mặc định "RemoteField1": chưa đọc được danh sách trường thì không gửi.
+    const std::wstring why = uiManager_->FieldInputProblem();
+    if (!why.empty()) {
+        uiManager_->AddMessage(why, why.rfind(L"⛔", 0) == 0 ? 2 : 1);
+        return;
     }
-    std::wstring fieldName = appController_->GetCurrentState().remoteFieldName;   // [2026-11-18 R36] field đã đọc từ máy (mặc định RemoteField1)
-    if (fieldName.empty()) fieldName = L"RemoteField1";
-    appController_->UploadRemoteFieldData(fieldName, content);
-    uiManager_->AddMessage(L"📤 Đang tải lên Remote Field: " + fieldName, 3);
+    appController_->UploadRemoteFields(uiManager_->GetInputText());
 }
 
 void WindowManager::OnStartClicked() {
@@ -408,14 +412,20 @@ void WindowManager::OnPrintClicked() {
         uiManager_->AddMessage(L"⏸️ Yêu cầu tạm dừng in được gửi...", 3);
     }
     else {// Nếu không đang in -> bắt đầu in
+        // [2026-12-14 R62] trường để trống hợp lệ (gửi khoảng trắng); chặn khi chưa đọc được / quá 4 trường
+        const std::wstring why = uiManager_->FieldInputProblem();
+        if (!why.empty()) {
+            uiManager_->AddMessage(why, why.rfind(L"⛔", 0) == 0 ? 2 : 1);
+            return;
+        }
         std::wstring content = uiManager_->GetInputText();
         int count = uiManager_->GetCountValue();
-        if (!content.empty() && count > 0) {
+        if (count > 0) {
             appController_->StartPrinting(content, count);
             uiManager_->AddMessage(L"🖨️ Đã gửi lệnh bắt đầu in...", 3);
         }
         else {
-            uiManager_->AddMessage(L"⚠️ Chưa có nội dung hoặc số lượng không hợp lệ", 3);
+            uiManager_->AddMessage(L"⚠️ Số lượng không hợp lệ", 1);
         }
     }
 }
@@ -533,7 +543,11 @@ void WindowManager::SetDebugEnabled(bool on) {
     RciTrace::Instance().SetEnabled(on);
     if (on) RciDebugWindow::Show(hwnd_, [this]() { SetDebugEnabled(false); });
     else RciDebugWindow::Close();
-    if (uiManager_) uiManager_->AddMessage(on ? L"🐞 Debug RCI: BẬT ghi dữ liệu gửi/nhận" : L"🐞 Debug RCI: TẮT", 4);
+    if (uiManager_) {
+        uiManager_->SetShowTechnical(on);   // [2026-12-14 R61] chỉ hiện thông tin kỹ thuật khi bật Debug (từ dòng tiếp theo)
+        uiManager_->AddMessage(on ? L"🐞 Debug RCI: BẬT ghi dữ liệu gửi/nhận - nhật ký hiện cả thông tin kỹ thuật"
+                                  : L"🐞 Debug RCI: TẮT - nhật ký chỉ hiện thông tin vận hành", 4);
+    }
 }
 
 // Áp dụng cài đặt: tên bản tin khi in, tự kết nối lại, thời gian giữ nhật ký, IP mặc định.

@@ -1,4 +1,4 @@
-// [2026-11-16 R32] Test case theo tai lieu Linx RCI MP65969-7 (xem tests/TEST_CASES.md de biet can cu tung ca).
+﻿// [2026-11-16 R32] Test case theo tai lieu Linx RCI MP65969-7 (xem tests/TEST_CASES.md de biet can cu tung ca).
 // AppController that + RciClient that + may in gia CO TRANG THAI (LinxSim) hanh xu theo manual:
 //   jet state (Running 0 / Startup 1 / Shutdown 2 / Stopped 3 / Fault 4), print state (Idle 2 / Waiting 4),
 //   message da load, remote field, Message Print Count (140D/141D), ma NAK theo Table 3-2.
@@ -148,11 +148,13 @@ int main() {
             TC("TC-SEQ-01", a >= 0 && b > a);
             TC("TC-SEQ-01", sim.CountSince(mk, 0x0F) == 1);              // khong gui lap Start Jet
         }
-        // TC-SEQ-03: Start Jet khi jet dang chay -> may NAK 19 'Jet not idle'; UI khong ket o StartingJet
+        // TC-SEQ-03: Start Jet khi jet dang chay -> [R60] phan mem doc trang thai truoc, KHONG gui 0F (truoc day may NAK 19
+        // 'Jet not idle'); bao 'Jet dang chay'; UI khong ket o StartingJet
         {
             size_t ml = g.logs.size(), mk = sim.CmdCount();
             ctrl.StartJet();
-            TC("TC-SEQ-03", PumpUntil([&] { return HasLogSince(ml, L"Jet not idle"); }, 3000));
+            TC("TC-SEQ-03", PumpUntil([&] { return HasLogSince(ml, L"Jet đang chạy"); }, 3000));
+            TC("TC-SEQ-03", sim.CountSince(mk, 0x0F) == 0);
             TC("TC-SEQ-03", PumpUntil([] { return LastStatus(PrinterStateType::Ready); }, 3000));
             PumpFor(500);
             TC("TC-SEQ-03", LastStatus(PrinterStateType::Ready));
@@ -232,12 +234,12 @@ int main() {
             TC("TC-PRD-06", !SawStatusSince(ms, PrinterStateType::Printing));
             sim.With([](LinxSim& s) { s.messageLoaded = true; return 0; });
         }
-        // TC-PRD-07: message khong co remote field -> NAK 63 -> huy in
+        // TC-PRD-07: message khong co remote field ma co du lieu -> [R62] phan mem chan truoc (truoc day: gui roi bi NAK 63) -> huy in
         {
             size_t mk = sim.CmdCount(), ml = g.logs.size();
             sim.With([](LinxSim& s) { s.hasRemoteFields = false; return 0; });
             ctrl.StartPrinting(L"HELLO", 3);
-            TC("TC-PRD-07", PumpUntil([&] { return HasLogSince(ml, L"No remote fields in message"); }, 3000));
+            TC("TC-PRD-07", PumpUntil([&] { return HasLogSince(ml, L"không có trường nhập liệu nhưng có dữ liệu in"); }, 3000));
             PumpFor(600);
             TC("TC-PRD-07", sim.CountSince(mk, 0x11) == 0);
             sim.With([](LinxSim& s) { s.hasRemoteFields = true; return 0; });
@@ -411,7 +413,8 @@ int main() {
         {
             TC("TC-MSG-01", PumpUntil([] { return !g.states.empty() && g.states.back().messages.size() == 2; }, 3000));
             TC("TC-MSG-01", g.states.back().messages[0] == L"MSG1" && g.states.back().messages[1] == L"MSG2");
-            TC("TC-MSG-01", g.states.back().selectedMessage == L"MSG1");           // mac dinh = ban tin dang tai tren may
+            // [R59] may that KHONG bao ten ban tin hien hanh (141D chi 4 byte) -> khong tu chon; nguoi dung chon trong danh sach
+            TC("TC-MSG-01", g.states.back().selectedMessage.empty());
 
             // chon MSG2: 30D, doc lai kich thuoc field (157D) + ten ban tin hien hanh (141D)
             size_t mk = sim.CmdCount();
@@ -443,7 +446,7 @@ int main() {
             TC("TC-MSG-04", PumpUntil([&] { return sim.CountSince(mk3, 0x61) == 1; }, 3000));
             TC("TC-MSG-04", PumpUntil([] { return !g.states.empty() && g.states.back().messages.size() == 1; }, 3000));
             TC("TC-MSG-04", g.states.back().selectedMessage == L"MSG1");
-            TC("TC-MSG-04", HasLogSince(ml3, L"30D"));
+            TC("TC-MSG-04", HasLogSince(ml3, L"Không tải được bản tin 'MSG2"));   // [R61] câu vận hành (bỏ mã 30D)
             sim.With([](LinxSim& s) { s.msgList = { "MSG1", "MSG2" }; return 0; });
             ctrl.RefreshMessageList();
             TC("TC-MSG-04", PumpUntil([] { return !g.states.empty() && g.states.back().messages.size() == 2; }, 3000));
@@ -579,7 +582,7 @@ int main() {
         TC("TC-FRM-03", sim.With([](LinxSim& s) {
             for (uint8_t c : s.cmds) {
                 switch (c) { case 0x0F: case 0x10: case 0x11: case 0x12: case 0x14: case 0x1D: case 0x1E:
-                             case 0x8C: case 0x8D: case 0x9D: case 0x9E: case 0x98: case 0x61: break; default: return false; }
+                             case 0x8C: case 0x8D: case 0x9D: case 0x9E: case 0x98: case 0x61: case 0xAE: break; default: return false; }
             }
             return true; }));
 

@@ -58,6 +58,8 @@ public:
 
     // Enqueue: gửi Remote Field Data by Name (thường RCI 0x9E)
     void UploadRemoteFieldData(const std::wstring& fieldName, const std::wstring& value);
+    // [2026-12-14 R62] Enqueue: gửi MỌI remote field của bản tin hiện hành (content = giá trị nối bằng kFieldSep, trường trống = khoảng trắng).
+    void UploadRemoteFields(const std::wstring& content);
 
     // [2026-11-18 R36] Enqueue: đọc remote field (tên + số ký tự), tên message, print count từ máy về phần mềm.
     void DownloadFromPrinter();
@@ -170,6 +172,13 @@ private:
     bool        hasCountTime_ = false;             // lastCountTime_ hợp lệ
     std::chrono::steady_clock::time_point lastCountTime_{};   // thời điểm lần đọc bộ đếm được chấp nhận gần nhất
     void StartJobTracking(const std::wstring& content, uint32_t machineCount, const std::string& msg);
+    // [2026-12-13 R60] Cảnh báo mở rộng 174D (thiếu / sai / hết hạn hộp mực - dung môi): hỏi mỗi kEnhancedPollMs
+    int         enhancedSupport_ = -1;             // -1 chưa biết, 0 máy không hỗ trợ / không trả lời, 1 có
+    int         enhancedFail_ = 0;                 // số lần liên tiếp không trả lời 174D
+    bool        hasEnhanced_ = false;
+    uint32_t    enhancedM1_ = 0, enhancedM2_ = 0;
+    std::chrono::steady_clock::time_point lastEnhancedPoll_{};
+    bool PollEnhancedErrors(bool force = false);   // true = vừa đọc được 174D
     bool ReadPrintCount(bool allowStop);           // đọc 141D, cộng dồn sản lượng; allowStop: được gửi lệnh dừng khi đủ
     void FinishJob();                              // máy đã dừng in: đọc bộ đếm lần cuối, ghi số thật (kể cả thừa), lưu
     bool StopPrintReliable(const std::wstring& why);   // gửi Dừng in; không có trả lời thì kiểm tra + gửi lại (tối đa 3 lần)
@@ -219,6 +228,10 @@ private:
     // requireField=false: không có field nào trên máy thì để máy tự từ chối (NAK 63).
     bool PrepareRemoteValue(const std::string& fieldName, const std::wstring& text, std::string& outValue, bool requireField);
     void StoreRemoteFieldInfo(const std::string& name, int maxChars);
+    // [2026-12-14 R62] Đọc 157D (bản tin hiện hành), kiểm tra <= kMaxRemoteFields, lưu danh sách vào state;
+    // dựng các cặp (tên, giá trị UTF-8 đệm khoảng trắng đúng độ dài) cho 158D. false = đã báo lỗi, KHÔNG gửi.
+    bool PrepareFieldPairs(const std::wstring& content, std::vector<std::pair<std::string, std::string>>& out);
+    void StoreRemoteFields(const std::vector<RemoteFieldInfo>& fields);
     bool HandleStartJetRequest();                    // Start jet (best-effort ACK)
     void HandleStopJetRequest();                     // Stop jet
 
